@@ -63,10 +63,22 @@ if LLM_REASONING_EFFORT not in {"low", "high", "max"}:
     raise ValueError("LLM_REASONING_EFFORT must be low, high, or max for GLM Flash")
 LLM_MAX_TOKENS = env_number("LLM_MAX_TOKENS", 2048, int, minimum=256)
 LLM_TIMEOUT_SECONDS = env_number("LLM_TIMEOUT_SECONDS", 45, float, minimum=1)
+# Same model, cheapest compatible OpenRouter host. Prices are USD per million tokens;
+# the cap keeps fallback routing off hosts priced above Z.AI's own list price.
+LLM_PROVIDER_SORT = os.environ.get("LLM_PROVIDER_SORT", "price").strip()
+LLM_MAX_PRICE_PROMPT = env_number("LLM_MAX_PRICE_PROMPT", 0.15, float, minimum=0)
+LLM_MAX_PRICE_COMPLETION = env_number("LLM_MAX_PRICE_COMPLETION", 0.5, float, minimum=0)
+LLM_QUANTIZATIONS = [
+    q.strip() for q in os.environ.get("LLM_QUANTIZATIONS", "").split(",") if q.strip()
+]
 DESCRIPTION_COMPACT = env_bool("DESCRIPTION_COMPACT", True)
 DESCRIPTION_TEMPLATES = env_bool("DESCRIPTION_TEMPLATES", True)
 DESCRIPTION_DEBOUNCE_SECONDS = env_number("DESCRIPTION_DEBOUNCE_SECONDS", 30, float, minimum=0)
 DESCRIPTION_MAX_WAIT_SECONDS = env_number("DESCRIPTION_MAX_WAIT_SECONDS", 90, float, minimum=0)
+# Reports-only additions without impact keywords keep the current AI text visible,
+# so they can coalesce much longer than changes that make the summary stale.
+DESCRIPTION_ROUTINE_DEBOUNCE_SECONDS = env_number("DESCRIPTION_ROUTINE_DEBOUNCE_SECONDS", 300, float, minimum=0)
+DESCRIPTION_ROUTINE_MAX_WAIT_SECONDS = env_number("DESCRIPTION_ROUTINE_MAX_WAIT_SECONDS", 900, float, minimum=0)
 DESCRIPTION_INPUT_CHARS = env_number("DESCRIPTION_INPUT_CHARS", 2400, int, minimum=400)
 DESCRIPTION_MAX_ATTEMPTS = env_number("DESCRIPTION_MAX_ATTEMPTS", 5, int, minimum=1)
 

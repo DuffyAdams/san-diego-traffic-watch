@@ -94,19 +94,21 @@ def build_incident_stats_payload(
 
         query, params = make_query(
             "SELECT type, COUNT(*) AS count FROM incidents",
-            "type IS NOT NULL AND type != ''",
+            "+type IS NOT NULL AND +type != ''",
         )
+        # Unary + keeps SQLite on the covering range index instead of walking
+        # the feed's type index row by row (about 10x slower for a year).
         cur.execute(
-            query + " GROUP BY type ORDER BY count DESC LIMIT ?",
+            query + " GROUP BY +type ORDER BY count DESC LIMIT ?",
             [*params, type_breakdown_limit],
         )
         incidents_by_type = dict(cur.fetchall())
 
         query, params = make_query(
             "SELECT location, COUNT(*) AS count FROM incidents",
-            "location IS NOT NULL AND location != ''",
+            "+location IS NOT NULL AND +location != ''",
         )
-        cur.execute(query + " GROUP BY location ORDER BY count DESC LIMIT 10", params)
+        cur.execute(query + " GROUP BY +location ORDER BY count DESC LIMIT 10", params)
         top_locations = dict(cur.fetchall())
 
         chart_data = _build_chart_data(cur, sources, selected_range, now)

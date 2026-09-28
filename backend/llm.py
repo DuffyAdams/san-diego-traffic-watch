@@ -5,7 +5,8 @@ import time
 
 from .config import (
     DB_FILE, IMMEDIATE_LLM_MODEL, LLM_API_CONFIGURED, TESTMODE, llm_client,
-    LLM_MAX_TOKENS, LLM_REASONING_EFFORT,
+    LLM_MAX_TOKENS, LLM_REASONING_EFFORT, LLM_PROVIDER_SORT, LLM_MAX_PRICE_PROMPT,
+    LLM_MAX_PRICE_COMPLETION, LLM_QUANTIZATIONS,
 )
 from .logging_utils import safe_print
 from .descriptions import source_description, usable_description, dispatch_log_description, uses_ai_description
@@ -116,13 +117,25 @@ def generate_description(data, raise_on_error=False, usage_context=None):
         record_attempt(response, context, time.monotonic() - start, error)
 
 
+def _provider_preferences():
+    """Hosts serve the same model at up to ~3x different prices; prefer the cheapest."""
+    provider = {"require_parameters": True}
+    if LLM_PROVIDER_SORT:
+        provider["sort"] = LLM_PROVIDER_SORT
+    if LLM_MAX_PRICE_PROMPT and LLM_MAX_PRICE_COMPLETION:
+        provider["max_price"] = {"prompt": LLM_MAX_PRICE_PROMPT, "completion": LLM_MAX_PRICE_COMPLETION}
+    if LLM_QUANTIZATIONS:
+        provider["quantizations"] = LLM_QUANTIZATIONS
+    return provider
+
+
 def _call_llm(system_prompt, user_message):
     return llm_client.chat.completions.create(
         model=IMMEDIATE_LLM_MODEL,
         messages=[{"role": "system", "content": system_prompt}, {"role": "user", "content": user_message}],
         max_tokens=LLM_MAX_TOKENS,
         response_format=SUMMARY_SCHEMA,
-        extra_body={"reasoning": {"effort": LLM_REASONING_EFFORT}, "provider": {"require_parameters": True}},
+        extra_body={"reasoning": {"effort": LLM_REASONING_EFFORT}, "provider": _provider_preferences()},
     )
 
 

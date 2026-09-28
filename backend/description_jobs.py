@@ -8,6 +8,7 @@ import uuid
 
 from .config import (
     DESCRIPTION_DEBOUNCE_SECONDS, DESCRIPTION_MAX_WAIT_SECONDS,
+    DESCRIPTION_ROUTINE_DEBOUNCE_SECONDS, DESCRIPTION_ROUTINE_MAX_WAIT_SECONDS,
     DESCRIPTION_MAX_ATTEMPTS, DESCRIPTION_TEMPLATES, LLM_TIMEOUT_SECONDS,
     LLM_API_CONFIGURED, TESTMODE,
 )
@@ -57,6 +58,19 @@ def snapshot(row):
     }
 
 
+def _reports_only_grew(previous, current):
+    """True when every earlier report is kept and nothing but reports changed."""
+    old_lines = previous.get("reports_oldest_first", [])
+    new_lines = current.get("reports_oldest_first", [])
+    rest = lambda facts: {k: v for k, v in facts.items() if k != "reports_oldest_first"}
+    return rest(previous) == rest(current) and len(new_lines) > len(old_lines) and set(old_lines) <= set(new_lines)
+
+
+def _has_ai_description(conn, key):
+    row = conn.execute("SELECT description_origin FROM incidents WHERE incident_no=? AND date=?", key).fetchone()
+    return row is not None and row[0] == "ai"
+
+
 def sync_job(conn, row, now=None):
     """Called inside the source-write transaction; never contacts the provider."""
     now = time.time() if now is None else now
@@ -92,7 +106,16 @@ def sync_job(conn, row, now=None):
     urgent = urgent_change(previous, facts)
     pending = old and old["status"] == "pending"
     first = old["first_queued_at"] if pending else now
-    due = now if urgent or not old else min(now + DESCRIPTION_DEBOUNCE_SECONDS, first + DESCRIPTION_MAX_WAIT_SECONDS)
+    # Only new non-impact reports: the current AI summary is still accurate, just incomplete.
+    routine = bool(old) and not urgent and not simple and _reports_only_grew(previous, facts) and (
+        old["trigger_reason"] == "routine" or not pending) and _has_ai_description(conn, key)
+    if routine:
+        due = min(now + DESCRIPTION_ROUTINE_DEBOUNCE_SECONDS, first + DESCRIPTION_ROUTINE_MAX_WAIT_SECONDS)
+    else:
+        due = now if urgent or not old else min(now + DESCRIPTION_DEBOUNCE_SECONDS, first + DESCRIPTION_MAX_WAIT_SECONDS)
+    if pending and not routine:
+        # A routine refresh may already be scheduled far out; never delay past it.
+        due = min(due, old["due_at"])
     # Keep an existing lease: a newer version waits for the old attempt to finish.
     conn.execute("""INSERT INTO description_jobs
         (incident_no, date, desired_hash, completed_hash, facts_json, payload_json,
@@ -104,9 +127,13 @@ def sync_job(conn, row, now=None):
             trigger_reason=excluded.trigger_reason, first_queued_at=excluded.first_queued_at,
             due_at=excluded.due_at, attempts=0, last_error=NULL, status=excluded.status""",
         (*key, version, version if simple else (old["completed_hash"] if old else None),
-         json.dumps(facts), json.dumps(payload), "urgent" if urgent else ("update" if old else "initial"),
+         json.dumps(facts), json.dumps(payload), "urgent" if urgent else ("routine" if routine else ("update" if old else "initial")),
          first, due, "complete" if simple else "pending"))
-    if not simple:
+    if routine:
+        conn.execute("""UPDATE incidents SET severity=?, llm_pending_at = COALESCE(llm_pending_at, ?)
+                     WHERE incident_no = ? AND date = ?""",
+                     (severity_for(facts), row.get("timestamp") or str(now), *key))
+    elif not simple:
         # Material changes are visible even while the provider is slow or down.
         conn.execute("""UPDATE incidents SET description=?, severity=?, description_origin='source',
                      llm_pending_at = COALESCE(llm_pending_at, ?) WHERE incident_no = ? AND date = ?""",

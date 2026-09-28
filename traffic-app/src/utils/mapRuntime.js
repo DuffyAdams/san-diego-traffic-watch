@@ -6,7 +6,7 @@ let librariesPromise = null;
 let protocolRegistered = false;
 
 /**
- * Load MapLibre and PMTiles once and keep one shared PMTiles protocol/cache for
+ * Load MapLibre (with its stylesheet) and PMTiles once and keep one shared PMTiles protocol/cache for
  * every full-size and incident map in the application.
  */
 export function loadMapLibraries() {
@@ -14,6 +14,8 @@ export function loadMapLibraries() {
         librariesPromise = Promise.all([
             import("maplibre-gl"),
             import("pmtiles"),
+            // Loaded with the library so the feed's first paint doesn't wait on it.
+            import("maplibre-gl/dist/maplibre-gl.css"),
         ])
             .then(([maplibreModule, pmtilesModule]) => {
                 const maplibregl = maplibreModule.default;

@@ -18,12 +18,14 @@ from .description_jobs import init_schema as init_description_schema, sync_job
 TIMESTAMP_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$")
 
 INDEX_STATEMENTS = (
-    "CREATE INDEX IF NOT EXISTS idx_incidents_timestamp ON incidents(timestamp)",
+    # Covering indexes: stats aggregate a whole range without reading table rows.
+    "CREATE INDEX IF NOT EXISTS idx_incidents_stats "
+    "ON incidents(timestamp, related_incident, source, active, type, location)",
+    "CREATE INDEX IF NOT EXISTS idx_incidents_source_stats "
+    "ON incidents(source, timestamp, related_incident, active, type, location)",
     "CREATE INDEX IF NOT EXISTS idx_incidents_active ON incidents(active)",
     "CREATE INDEX IF NOT EXISTS idx_incidents_date ON incidents(date)",
     "CREATE INDEX IF NOT EXISTS idx_incidents_no_date ON incidents(incident_no, date)",
-    "CREATE INDEX IF NOT EXISTS idx_incidents_source_timestamp "
-    "ON incidents(source, timestamp)",
     "CREATE INDEX IF NOT EXISTS idx_incidents_source_active "
     "ON incidents(source, active)",
     "CREATE INDEX IF NOT EXISTS idx_incidents_source_date ON incidents(source, date)",
@@ -31,14 +33,11 @@ INDEX_STATEMENTS = (
     "ON incidents(active, llm_pending_at)",
     "CREATE INDEX IF NOT EXISTS idx_incidents_pagination "
     "ON incidents(timestamp DESC, incident_no DESC)",
-    "CREATE INDEX IF NOT EXISTS idx_incidents_dow_hour "
-    "ON incidents(strftime('%w', timestamp), strftime('%H', timestamp))",
-    "CREATE INDEX IF NOT EXISTS idx_incidents_dow_date "
-    "ON incidents(strftime('%w', timestamp), date(timestamp))",
-    "CREATE INDEX IF NOT EXISTS idx_incidents_source_dow_hour "
-    "ON incidents(source, strftime('%w', timestamp), strftime('%H', timestamp))",
-    "CREATE INDEX IF NOT EXISTS idx_incidents_source_dow_date "
-    "ON incidents(source, strftime('%w', timestamp), date(timestamp))",
+    # Feed filters by type/location stay newest-first without scanning history.
+    "CREATE INDEX IF NOT EXISTS idx_incidents_type_timestamp "
+    "ON incidents(type, timestamp DESC, incident_no DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_incidents_location_timestamp "
+    "ON incidents(location, timestamp DESC, incident_no DESC)",
     "CREATE INDEX IF NOT EXISTS idx_comments_incident_time "
     "ON comments(incident_no, timestamp)",
     "CREATE INDEX IF NOT EXISTS idx_likes_incident_device "
@@ -48,6 +47,12 @@ INDEX_STATEMENTS = (
     "ON api_events(host, timestamp)",
     "CREATE INDEX IF NOT EXISTS idx_api_events_device_time "
     "ON api_events(device_uuid, timestamp)",
+)
+# Covered by the stats indexes' prefixes, or no longer used by any query.
+OBSOLETE_INDEXES = (
+    "idx_incidents_timestamp", "idx_incidents_source_timestamp",
+    "idx_incidents_dow_hour", "idx_incidents_dow_date",
+    "idx_incidents_source_dow_hour", "idx_incidents_source_dow_date",
 )
 
 
@@ -165,6 +170,8 @@ def init_db(db_file=None):
         # ── Indexes ────────────────────────────────────────────────────────
         for statement in INDEX_STATEMENTS:
             cur.execute(statement)
+        for name in OBSOLETE_INDEXES:
+            cur.execute(f"DROP INDEX IF EXISTS {name}")
 
         conn.row_factory = sqlite3.Row
         # Apply the CHP-only policy to visible records and unfinished legacy work,

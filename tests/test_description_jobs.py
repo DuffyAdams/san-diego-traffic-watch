@@ -270,6 +270,36 @@ class DescriptionJobTests(unittest.TestCase):
             job = conn.execute('SELECT due_at FROM description_jobs').fetchone()
         self.assertLessEqual(job[0], 190)
 
+    def test_routine_report_keeps_ai_summary_and_coalesces_longer(self):
+        self.save()
+        jobs.run_one(self.path, Mock(return_value=('Two cars are reported in a collision.', None)))
+        with patch.object(jobs.time, 'time', return_value=1000):
+            self.save(Details=['Two cars reported; circumstances unknown', 'TOW REQUESTED'])
+        row, job = self.row('incidents'), self.row()
+        self.assertEqual(row['description'], 'Two cars are reported in a collision.')
+        self.assertEqual(row['description_origin'], 'ai')
+        self.assertEqual(job['trigger_reason'], 'routine')
+        self.assertEqual(job['due_at'], 1000 + jobs.DESCRIPTION_ROUTINE_DEBOUNCE_SECONDS)
+        self.assertFalse(jobs.run_one(self.path, Mock(), now=1001))
+
+    def test_impact_report_after_routine_one_is_not_delayed(self):
+        self.save()
+        jobs.run_one(self.path, Mock(return_value=('Two cars are reported in a collision.', None)))
+        with patch.object(jobs.time, 'time', return_value=1000):
+            self.save(Details=['Two cars reported; circumstances unknown', 'TOW REQUESTED'])
+        with patch.object(jobs.time, 'time', return_value=1010):
+            self.save(Details=['Two cars reported; circumstances unknown', 'TOW REQUESTED', 'BLOCKING #2 LN'])
+        self.assertEqual(self.row()['due_at'], 1010)
+        self.assertEqual(self.row()['trigger_reason'], 'urgent')
+        self.assertEqual(self.row('incidents')['description_origin'], 'source')
+
+    def test_location_change_is_not_routine(self):
+        self.save()
+        jobs.run_one(self.path, Mock(return_value=('Two cars are reported in a collision.', None)))
+        self.save(Location='I8 E / Test Rd', Details=['Two cars reported; circumstances unknown', 'TOW REQUESTED'])
+        self.assertEqual(self.row()['trigger_reason'], 'update')
+        self.assertEqual(self.row('incidents')['description_origin'], 'source')
+
     def test_pending_work_can_finish_after_source_disappears(self):
         self.save()
         with sqlite_connection(self.path) as conn:

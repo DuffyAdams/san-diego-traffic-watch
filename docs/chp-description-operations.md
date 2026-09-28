@@ -16,11 +16,16 @@ Set these in the server environment or its existing `.env`, then restart the bac
 | `DESCRIPTION_TEMPLATES` | `true` | Render recognized simple category/location reports without an AI call. |
 | `DESCRIPTION_DEBOUNCE_SECONDS` | `30` | Delay routine refreshes so later updates replace pending work. Set `0` for immediate scheduling. |
 | `DESCRIPTION_MAX_WAIT_SECONDS` | `90` | Maximum coalescing wait during continuous updates. |
+| `DESCRIPTION_ROUTINE_DEBOUNCE_SECONDS` | `300` | Delay for routine refreshes: only new reports, none matching impact keywords, while an AI summary is showing. That summary stays visible until the refresh completes. |
+| `DESCRIPTION_ROUTINE_MAX_WAIT_SECONDS` | `900` | Maximum coalescing wait for routine refreshes. Any urgent or non-routine change schedules no later than it would today. |
 | `DESCRIPTION_INPUT_CHARS` | `2400` | Narrative character budget, prioritizing impact reports and recency. This is not a claimed token count. |
 | `DESCRIPTION_MAX_ATTEMPTS` | `5` | Stop failed enrichment after this many attempts for a version. |
 | `LLM_REASONING_EFFORT` | `low` | GLM supports `low`, `high`, or `max`; reasoning cannot be disabled. |
 | `LLM_MAX_TOKENS` | `2048` | Combined completion/reasoning budget; configurable after evaluation. |
 | `LLM_TIMEOUT_SECONDS` | `45` | Explicit request timeout. SDK retries are disabled; the durable queue controls retry/backoff. |
+| `LLM_PROVIDER_SORT` | `price` | OpenRouter host ordering for the same model. Empty restores OpenRouter's default load balancing. |
+| `LLM_MAX_PRICE_PROMPT` / `LLM_MAX_PRICE_COMPLETION` | `0.15` / `0.5` | USD per million tokens; hosts priced above this are never used. `0` for either disables the cap. |
+| `LLM_QUANTIZATIONS` | unset | Optional comma list (for example `fp8,bf16`) if the cheapest `fp4` hosts produce worse summaries. |
 
 The model remains `z-ai/glm-5.3-flash`. JSON schema routing requires provider support, and responses are locally checked for normal completion, allowed fields, nonempty prose, and the under-200-character limit.
 

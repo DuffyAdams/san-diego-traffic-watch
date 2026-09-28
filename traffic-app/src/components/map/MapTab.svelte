@@ -1,6 +1,5 @@
 <script>
     import { onMount, mount, tick, unmount } from "svelte";
-    import "maplibre-gl/dist/maplibre-gl.css";
 
     import IncidentMarker from "./IncidentMarker.svelte";
     import { loadMapLibraries, PMTILES_URL } from "../../utils/mapRuntime.js";

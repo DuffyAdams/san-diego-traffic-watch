@@ -22,6 +22,9 @@ class LlmAccountingTests(unittest.TestCase):
         args = create.call_args.kwargs
         self.assertEqual(args['extra_body']['reasoning'], {'effort': 'low'})
         self.assertTrue(args['extra_body']['provider']['require_parameters'])
+        self.assertEqual(args['extra_body']['provider']['sort'], 'price')
+        self.assertEqual(args['extra_body']['provider']['max_price'], {'prompt': 0.15, 'completion': 0.5})
+        self.assertNotIn('quantizations', args['extra_body']['provider'])
         self.assertEqual(args['response_format']['type'], 'json_schema')
         self.assertEqual(args['max_tokens'], 2048)
 

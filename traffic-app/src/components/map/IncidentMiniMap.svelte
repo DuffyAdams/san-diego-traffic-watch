@@ -1,5 +1,4 @@
 <script context="module">
-    import "maplibre-gl/dist/maplibre-gl.css";
     import {
         loadMapLibraries as loadSharedMapLibraries,
         PMTILES_URL,
