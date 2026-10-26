@@ -29,6 +29,7 @@
     export let animateFeedEntrance = true;
     export let postsPerPage = 30;
     export let searchQuery = "";
+    export let darkMode = true;
     export let suspendMiniMaps = false;
     export let onSubmitComment = () => {};
 
@@ -183,6 +184,7 @@
                         longitude={post.longitude}
                         type={post.type}
                         active={post.active}
+                        {darkMode}
                         deferActivation={suspendMiniMaps}
                     />
                 {:else if post.image && post.image !== "/maps/"}
@@ -229,17 +231,14 @@
                     <Clock size={14} />
                     <LiveTimestamp timestamp={post.timestamp} />
                 </span>
-                <!-- svelte-ignore a11y_click_events_have_key_events -->
-                <!-- svelte-ignore a11y_no_static_element_interactions -->
-                <span
-                    class="post-location"
-                    class:clickable-location={post.latitude != null &&
-                        post.longitude != null}
-                    on:click={handleLocationClick}
-                >
-                    <MapPin size={14} />
-                    {@html highlightFuzzy(post.location, searchQuery)}
-                </span>
+                {#if post.latitude != null && post.longitude != null}
+                    <button class="post-location clickable-location" type="button" on:click={handleLocationClick} aria-label={`Show ${post.location} on map`}>
+                        <MapPin size={14} />
+                        <span>{@html highlightFuzzy(post.location, searchQuery)}</span>
+                    </button>
+                {:else}
+                    <span class="post-location"><MapPin size={14} /><span>{@html highlightFuzzy(post.location, searchQuery)}</span></span>
+                {/if}
             </div>
             <div
                 class="post-description"
@@ -249,6 +248,7 @@
                         <div
                             class="severity-inline-badge"
                             class:severity-critical={post.severity === 5}
+                            class:severity-minor={post.severity === 1}
                             style="--sev-color: {sevInfo.color}"
                         >
                             <span class="sev-score-box">{post.severity}</span>
@@ -360,7 +360,7 @@
     .post {
         flex: 1 1 calc(33.333% - 1.25rem);
         min-width: 320px;
-        max-width: 450px;
+        max-width: none;
         box-sizing: border-box;
         background: var(--bg-surface);
         border-radius: var(--radius-lg);
@@ -377,7 +377,7 @@
     }
 
     .post:hover {
-        border-color: color-mix(in srgb, var(--accent-primary) 32%, var(--border-color));
+        border-color: var(--border-color);
         box-shadow: var(--shadow-md);
         transform: translateY(-2px);
     }
@@ -389,6 +389,7 @@
     .post.sig-alert {
         border-color: color-mix(in srgb, var(--accent-secondary) 45%, var(--border-color));
         background: var(--bg-surface);
+        animation: sig-border-breathe 4s ease-in-out infinite alternate;
     }
 
     .post.sig-alert:hover {
@@ -396,19 +397,9 @@
         box-shadow: var(--shadow-md);
     }
 
-    @keyframes retroPulse {
-        0% {
-            box-shadow:
-                0 0 4px rgba(255, 51, 51, 0.2),
-                inset 0 0 2px rgba(255, 51, 51, 0.1);
-            border-color: rgba(255, 51, 51, 0.4);
-        }
-        100% {
-            box-shadow:
-                0 0 12px rgba(255, 51, 51, 0.6),
-                inset 0 0 4px rgba(255, 51, 51, 0.3);
-            border-color: var(--accent-secondary);
-        }
+    @keyframes sig-border-breathe {
+        from { border-color: color-mix(in srgb, var(--accent-secondary) 28%, var(--border-color)); }
+        to { border-color: color-mix(in srgb, var(--accent-secondary) 65%, var(--border-color)); }
     }
 
     .post-content {
@@ -422,10 +413,10 @@
     .post-image-container {
         position: relative;
         width: 100%;
-        height: 215px;
+        height: 190px;
         overflow: hidden;
-        border-bottom: 1px solid var(--border-color);
-        background-color: #000;
+        border-bottom: 0;
+        background-color: var(--map-placeholder);
         border-radius: var(--radius-lg) var(--radius-lg) 0 0;
         corner-shape: squircle;
         isolation: isolate;
@@ -461,7 +452,8 @@
         border: 1px solid color-mix(in srgb, var(--badge-color) 62%, var(--border-color));
         text-transform: uppercase;
         font-size: 0.7rem;
-        font-weight: 550;
+        font-weight: 700;
+        letter-spacing: .035em;
         display: flex;
         align-items: center;
         gap: 0.4rem;
@@ -500,7 +492,7 @@
         z-index: 5;
         border: 1px solid rgba(255, 255, 255, 0.24);
         box-shadow: 0 6px 18px rgba(220, 38, 38, 0.3);
-        animation: badgePulse 2.4s ease-in-out infinite;
+
     }
 
     .description-header {
@@ -513,9 +505,9 @@
         display: inline-flex;
         align-items: center;
         gap: 0.35rem;
-        background: color-mix(in srgb, var(--sev-color) 12%, var(--bg-surface-elevated));
-        border: 1px solid color-mix(in srgb, var(--sev-color) 40%, transparent);
-        color: var(--sev-color);
+        background: var(--bg-surface-elevated);
+        border: 0;
+        color: var(--text-dark);
         padding: 0.15rem 0.5rem 0.15rem 0.15rem;
         border-radius: 10px;
         corner-shape: squircle;
@@ -539,24 +531,10 @@
         line-height: 1;
     }
 
+    .severity-minor .sev-score-box { color: white; }
+
     .severity-inline-badge .sev-label {
         letter-spacing: 0.05em;
-    }
-
-    .severity-inline-badge.severity-critical {
-        animation: severityPulseInline 2s infinite alternate;
-        border-color: var(--sev-color);
-    }
-
-    @keyframes severityPulseInline {
-        0% {
-            box-shadow: 0 0 4px
-                color-mix(in srgb, var(--sev-color) 20%, transparent);
-        }
-        100% {
-            box-shadow: 0 0 12px
-                color-mix(in srgb, var(--sev-color) 60%, transparent);
-        }
     }
 
     .raw-details-button {
@@ -747,6 +725,9 @@
         text-align: right;
     }
 
+    button.post-location { padding: 0; border: 0; background: transparent; font: inherit; }
+    .post-location :global(svg) { flex-shrink: 0; }
+
     .clickable-location {
         cursor: pointer;
         color: var(--accent-primary);
@@ -762,13 +743,13 @@
         font-size: 0.88rem;
         line-height: 1.55;
         margin-bottom: 1.25rem;
-        color: var(--text-muted);
+        color: var(--text-dark);
         position: relative;
         text-align: left;
-        background: var(--bg-surface-elevated);
-        padding: 0.9rem;
-        border: 1px solid var(--border-color);
-        border-radius: 14px;
+        background: transparent;
+        padding: 0;
+        border: 0;
+        border-radius: 0;
         corner-shape: squircle;
     }
 
@@ -841,9 +822,9 @@
     }
 
     .action-button:hover {
-        background: var(--primary-lightest);
-        border-color: color-mix(in srgb, var(--accent-primary) 22%, transparent);
-        color: var(--accent-primary);
+        background: var(--hover-bg);
+        border-color: transparent;
+        color: var(--text-main);
     }
 
     .like-button.liked {
@@ -934,7 +915,7 @@
             corner-shape: squircle;
         }
         .post-info {
-            padding: 1rem 1rem 4rem;
+            padding: 1rem 1rem 5.2rem;
         }
         .post-description {
             font-size: 0.95rem;
@@ -954,7 +935,7 @@
             corner-shape: squircle;
         }
         .post-info {
-            padding: 0.7rem 0.7rem 4rem;
+            padding: 0.7rem 0.7rem 5.2rem;
         }
         .post-header {
             margin-bottom: 0.7rem;
@@ -992,7 +973,7 @@
             corner-shape: squircle;
         }
         .post-info {
-            padding: 0.5rem 0.5rem 4rem;
+            padding: 0.5rem 0.5rem 5.2rem;
         }
         .post-actions {
             gap: 0.2rem;

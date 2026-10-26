@@ -410,12 +410,13 @@
 </div>
 
 <style>
-    /* Stats Panel Styles - OSINT Redesign */
+    /* Keep the expanded panel as one surface, separated by spacing and rules. */
     .event-counters {
         display: flex;
         flex-direction: column;
         gap: 0.8rem;
-        padding: 0.9rem;
+        padding: 1rem 1.15rem 1.15rem;
+        border-top: 1px solid var(--border-color);
         color: var(--text-main);
     }
 
@@ -428,15 +429,14 @@
     .stats-grid {
         display: grid;
         grid-template-columns: repeat(4, minmax(0, 1fr));
-        gap: 0.55rem;
+        gap: 0;
         flex: 1;
     }
 
     .stat-card {
-        background: var(--bg-surface-elevated);
-        border: 1px solid var(--border-color);
-        border-radius: 15px;
-        corner-shape: squircle;
+        background: transparent;
+        border: 0;
+        border-radius: 0;
         text-align: left;
         padding: 0.6rem 0.7rem;
         display: grid;
@@ -449,16 +449,11 @@
         transition: transform .3s var(--ease-out), border-color .2s, background .2s;
     }
 
-    .stat-card:hover {
-        border-color: color-mix(in srgb, var(--accent-primary) 35%, var(--border-color));
-        background: var(--primary-lightest);
-        transform: translateY(-2px);
-    }
+    .stat-card + .stat-card { border-left: 1px solid var(--border-color); }
 
     .stat-icon {
         grid-row: 1 / 3;
         color: var(--accent-primary);
-        filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.2));
     }
 
     .stat-icon :global(svg) {
@@ -491,10 +486,8 @@
         align-items: center;
         justify-content: center;
         padding: 0.55rem 0.65rem;
-        background: var(--bg-surface-elevated);
-        border: 1px solid var(--border-color);
-        border-radius: 15px;
-        corner-shape: squircle;
+        background: transparent;
+        border: 0;
         min-width: 270px;
         gap: 0.35rem;
     }
@@ -552,11 +545,10 @@
     }
 
     .activity-chart-section {
-        padding: 0.75rem 0.9rem;
-        background: var(--bg-surface);
-        border: 1px solid var(--border-color);
-        border-radius: 16px;
-        corner-shape: squircle;
+        padding: 0.9rem 0 0;
+        background: transparent;
+        border: 0;
+        border-top: 1px solid var(--border-color);
         display: flex;
         flex-direction: column;
         gap: 0.5rem;
@@ -839,15 +831,13 @@
     .incident-breakdown-grid {
         display: grid;
         grid-template-columns: repeat(2, 1fr);
-        gap: 0.65rem;
+        gap: 1rem;
     }
 
     .breakdown-card {
-        background: var(--bg-surface);
-        border: 1px solid var(--border-color);
-        border-radius: 16px;
-        corner-shape: squircle;
-        padding: 0.7rem;
+        background: transparent;
+        border: 0;
+        padding: 0.9rem 0 0;
         min-width: 0;
     }
 
@@ -906,7 +896,7 @@
     .breakdown-list {
         display: flex;
         flex-direction: column;
-        gap: 0.35rem;
+        gap: 0.15rem;
         max-height: 184px;
         overflow-y: auto;
         padding-right: 0.25rem;
@@ -922,7 +912,7 @@
         align-items: center;
         position: relative;
         padding: 0.4rem 0.55rem;
-        background: var(--hover-bg);
+        background: transparent;
         border: none;
         border-radius: 10px;
         corner-shape: squircle;
@@ -935,10 +925,7 @@
         gap: 0.5rem;
     }
 
-    :global(body.dark-mode) .breakdown-item {
-        background: rgba(255, 255, 255, 0.04);
-        color: white;
-    }
+    :global(body.dark-mode) .breakdown-item { color: var(--text-main); }
 
     .breakdown-item:hover {
         background: var(--hover-bg);
@@ -963,8 +950,9 @@
         position: absolute;
         left: 0;
         bottom: 0;
-        height: 3px;
+        height: 2px;
         background: var(--accent-primary);
+        opacity: .55;
         border-radius: 0 999px 999px 0;
         z-index: 0;
         transition: width 0.5s ease;
@@ -996,15 +984,9 @@
     .breakdown-count {
         font-weight: 600;
         color: var(--text-muted);
-        background: rgba(0, 0, 0, 0.05); /* subtle pill background */
         padding: 0.08rem 0.4rem;
-        border-radius: 999px;
         font-size: 0.72rem;
         z-index: 2;
-    }
-
-    :global(body.dark-mode) .breakdown-count {
-        background: rgba(255, 255, 255, 0.15);
     }
 
     @media (min-width: 1120px) {
@@ -1027,6 +1009,7 @@
 
         .incident-breakdown-grid {
             grid-area: breakdown;
+            border-top: 1px solid var(--border-color);
         }
     }
 
@@ -1042,7 +1025,7 @@
         }
 
         .stats-grid {
-            gap: 0.35rem;
+            gap: 0;
         }
 
         .stat-card {
@@ -1051,7 +1034,6 @@
             gap: 0.2rem;
             padding: 0.5rem 0.2rem;
             min-height: 54px;
-            border-radius: 11px;
             text-align: center;
         }
 
@@ -1102,9 +1084,8 @@
         }
 
         .activity-chart-section {
-            padding: 0.6rem;
+            padding: 0.75rem 0 0;
             gap: 0.35rem;
-            border-radius: 12px;
         }
 
         .activity-header {
@@ -1146,8 +1127,7 @@
         }
 
         .breakdown-card {
-            padding: 0.5rem;
-            border-radius: 12px;
+            padding: 0.5rem 0 0;
         }
 
         .breakdown-header {

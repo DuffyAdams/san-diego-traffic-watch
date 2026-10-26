@@ -1,6 +1,6 @@
 <script>
-    import { onMount } from "svelte";
-    import { fade, slide } from "../../utils/motion.js";
+    import { slide } from "../../utils/motion.js";
+    import X from "lucide-svelte/icons/x";
     import IncidentIcon from "../shared/IncidentIcon.svelte";
     import { activeMarkerId, mapPanTo } from "../../stores/appStore.js";
     import { t } from "../../utils/i18n.js";
@@ -8,7 +8,7 @@
     export let incident;
 
     let isHovered = false;
-    $: isClicked = $activeMarkerId === incident.id;
+    $: isClicked = $activeMarkerId === (incident.renderKey || incident.id) || $activeMarkerId === incident.id;
     let markerEl;
     let showBelow = false;
 
@@ -38,19 +38,19 @@
 
     function toggleClick(e) {
         e.stopPropagation();
-        if ($activeMarkerId === incident.id) {
+        if (isClicked) {
             $activeMarkerId = null;
             isHovered = false;
         } else {
             if (incident.latitude != null && incident.longitude != null) {
                 mapPanTo.set({
-                    id: incident.id,
+                    id: incident.renderKey || incident.id,
                     latitude: incident.latitude,
                     longitude: incident.longitude,
                     preserveZoom: true,
                 });
             }
-            $activeMarkerId = incident.id;
+            $activeMarkerId = incident.renderKey || incident.id;
         }
     }
 
@@ -88,8 +88,8 @@
             : ageMinutes < 60
               ? 0.8
               : ageMinutes < 120
-                ? 0.6
-                : 0.4;
+                ? 0.75
+                : 0.75;
 
     $: markerOpacity =
         (isHovered && !$activeMarkerId) || isClicked
@@ -99,24 +99,22 @@
               : 0.65;
 
     const severityConfig = {
-        1: { label: "MINOR", color: "#64748b" },
-        2: { label: "LOW", color: "#06b6d4" },
-        3: { label: "MODERATE", color: "#eab308" },
-        4: { label: "HIGH", color: "#f97316" },
-        5: { label: "CRITICAL", color: "#ef4444" },
+        1: { label: "Minor", color: "#64748b" },
+        2: { label: "Low", color: "#06b6d4" },
+        3: { label: "Moderate", color: "#eab308" },
+        4: { label: "High", color: "#f97316" },
+        5: { label: "Critical", color: "#ef4444" },
     };
     $: sevInfo = incident.severity ? severityConfig[incident.severity] : null;
 </script>
 
-<!-- svelte-ignore a11y_click_events_have_key_events -->
+<!-- Hover previews supplement the keyboard-accessible marker button. -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<!-- svelte-ignore a11y_mouse_events_have_key_events -->
 <div
     class="marker-container"
     bind:this={markerEl}
     on:mouseenter={onEnter}
     on:mouseleave={onLeave}
-    on:click={toggleClick}
     style="opacity: {markerOpacity};"
 >
     <!-- Pulsating Ring for Active Incidents (recent < 15min) -->
@@ -128,8 +126,12 @@
     {/if}
 
     <!-- Icon Container -->
-    <div
+    <button
         class="icon-wrapper"
+        type="button"
+        aria-label={`View ${incident.type || "incident"} at ${incident.location}`}
+        aria-expanded={isClicked}
+        on:click={toggleClick}
         class:inactive={!incident.active}
         class:is-clicked={isClicked}
         style="--icon-color: {iconColor}; --glow-color: {sourceColor};"
@@ -137,48 +139,42 @@
         <IncidentIcon
             type={incident.type}
             size={14}
-            fill={incident.active ? iconColor : "none"}
-            color={incident.active ? "#fff" : iconColor}
+            fill="none"
+            color={iconColor}
         />
-    </div>
+    </button>
 
     <!-- Hover Preview Card -->
     {#if (isHovered && !$activeMarkerId) || isClicked}
-        <!-- svelte-ignore a11y_click_events_have_key_events -->
-        <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div
-        class="hover-card"
-        class:show-below={showBelow}
-        class:is-clicked={isClicked}
-        transition:slide={{ duration: 200 }}
-        style="border-color: {sourceColor}4d;"
-        on:click={toggleClick}
-    >
-            <div
-                class="card-header"
-                style="border-bottom-color: {sourceColor}33;"
-            >
-                <span class="type" style="color: {sourceColor};"
+            class="hover-card"
+            class:show-below={showBelow}
+            class:is-clicked={isClicked}
+            transition:slide={{ duration: 200 }}
+        >
+            <div class="card-header">
+                <span class="type"
                     >{incident.type || t("fallback.incidentType")}</span
                 >
                 <div style="display: flex; align-items: center; gap: 8px;">
                     {#if sevInfo}
                         <span
                             class="sev-pill"
-                            style="color: {sevInfo.color}; border-color: {sevInfo.color};"
-                            >{incident.severity}</span
+                            style="--severity-color: {sevInfo.color};"
+                            >{sevInfo.label}</span
                         >
                     {/if}
                     <span class="time">{incident.time}</span>
                     {#if isClicked}
-                        <!-- svelte-ignore a11y_consider_explicit_label -->
                         <button
                             class="close-btn"
+                            type="button"
+                            aria-label="Close incident details"
                             on:click={(e) => {
                                 e.stopPropagation();
                                 $activeMarkerId = null;
                                 isHovered = false;
-                            }}>×</button
+                            }}><X size={16} aria-hidden="true" /></button
                         >
                     {/if}
                 </div>
@@ -186,21 +182,18 @@
 
             <div class="card-body">
                 <div class="location">
-                    <span class="label">LOC</span>
+                    <span class="label">Location</span>
                     <span class="value text-truncate">{incident.location}</span>
                 </div>
                 {#if incident.neighborhood && incident.neighborhood !== "N/A" && incident.neighborhood !== ""}
                     <div class="neighborhood">
-                        <span class="label">AREA</span>
+                        <span class="label">Area</span>
                         <span class="value">{incident.neighborhood}</span>
                     </div>
                 {/if}
                 {#if incident.description && incident.description !== t("fallback.descriptionUnavailable")}
-                    <div
-                        class="description"
-                        style="border-top-color: {sourceColor}26;"
-                    >
-                        <span class="label">INFO</span>
+                    <div class="description">
+                        <span class="label">Details</span>
                         <span class="value desc-text"
                             >{incident.description
                                 .split("Neighborhood:")[0]
@@ -213,24 +206,14 @@
                     </div>
                 {/if}
                 {#if incident.details && incident.details.length > 0}
-                    <div
-                        class="details"
-                        style="border-top-color: {sourceColor}1a;"
-                    >
+                    <div class="details">
                         {#each incident.details as detail}
                             <div class="detail-line">{detail}</div>
                         {/each}
                     </div>
                 {/if}
             </div>
-            <div
-                class="arrow"
-                class:arrow-up={showBelow}
-                class:arrow-down={!showBelow}
-                style="filter: drop-shadow(0 {showBelow
-                    ? '-1px'
-                    : '1px'} 0 {sourceColor}4d);"
-            ></div>
+
         </div>
     {/if}
 </div>
@@ -274,25 +257,25 @@
 
     .marker-container:hover .icon-wrapper,
     .icon-wrapper.is-clicked {
-        box-shadow: 0 0 16px var(--glow-color);
-        transform: scale(1.1);
-        border-color: #fff;
+        box-shadow: 0 0 0 4px color-mix(in srgb, var(--icon-color) 20%, transparent), var(--shadow-sm);
+        transform: scale(1.08);
     }
 
     .icon-wrapper {
         display: flex;
         align-items: center;
         justify-content: center;
-        width: 20px;
-        height: 20px;
-        background-color: rgba(10, 15, 20, 0.9);
+        width: 26px;
+        height: 26px;
+        background-color: var(--bg-surface);
         border-radius: 50%;
         position: relative;
         z-index: 2;
-        box-shadow: 0 0 8px var(--icon-color);
-        border: 1px solid var(--icon-color);
-        transition: all 0.2s ease;
-        padding: 2px;
+        box-shadow: var(--shadow-sm);
+        border: 2px solid var(--icon-color);
+        transition: transform .2s var(--ease-out), box-shadow .2s;
+        padding: 3px;
+        cursor: pointer;
     }
 
     .icon-wrapper.inactive {
@@ -301,13 +284,13 @@
         box-shadow: none;
         border: 1px solid rgba(150, 150, 150, 0.4);
         opacity: 0.85;
-        background-color: rgba(20, 20, 20, 0.8);
+        background-color: var(--bg-surface);
     }
 
     .marker-container:hover .icon-wrapper.inactive,
     .icon-wrapper.inactive.is-clicked {
         opacity: 1;
-        box-shadow: 0 0 8px rgba(200, 200, 200, 0.4);
+        box-shadow: var(--shadow-sm);
         transform: scale(1.2);
         border-color: #fff;
     }
@@ -333,7 +316,7 @@
             opacity: 1;
         }
         100% {
-            transform: scale(2.5);
+            transform: scale(1.5);
             opacity: 0;
         }
     }
@@ -349,17 +332,15 @@
         width: 280px;
         max-height: 300px;
         overflow-y: auto;
-        background: #080c12;
-        border: 1px solid rgba(136, 170, 255, 0.3);
-        border-radius: 6px;
+        background: var(--bg-surface);
+        border: 1px solid var(--border-color);
+        border-radius: 14px;
         corner-shape: squircle;
-        padding: 10px;
-        box-shadow:
-            0 4px 12px rgba(0, 0, 0, 0.5),
-            0 0 0 1px rgba(136, 170, 255, 0.1);
+        padding: 14px;
+        box-shadow: var(--shadow-md);
         pointer-events: none; /* Let mouse remain on dot */
-        color: #e0e0e0;
-        font-family: "Share Tech Mono", monospace, ui-monospace, SFMono-Regular;
+        color: var(--text-main);
+        font-family: var(--font-body);
         z-index: 9999;
     }
 
@@ -373,42 +354,19 @@
         transform-origin: top center;
     }
 
-    .arrow {
-        position: absolute;
-        left: 50%;
-        transform: translateX(-50%);
-        width: 0;
-        height: 0;
-        border-left: 6px solid transparent;
-        border-right: 6px solid transparent;
-    }
-
-    .arrow-down {
-        bottom: -6px;
-        border-top: 6px solid rgba(8, 12, 18, 0.95);
-        filter: drop-shadow(0 1px 0 rgba(136, 170, 255, 0.3));
-    }
-
-    .arrow-up {
-        top: -6px;
-        border-bottom: 6px solid rgba(8, 12, 18, 0.95);
-        filter: drop-shadow(0 -1px 0 rgba(136, 170, 255, 0.3));
-    }
-
     .card-header {
         display: flex;
         justify-content: space-between;
         align-items: center;
-        border-bottom: 1px solid rgba(136, 170, 255, 0.2);
-        padding-bottom: 6px;
-        margin-bottom: 6px;
+        border-bottom: 1px solid var(--border-color);
+        padding-bottom: 10px;
+        margin-bottom: 10px;
         font-size: 0.75rem;
     }
 
     .type {
-        color: #ff5555;
+        color: var(--text-main);
         font-weight: bold;
-        text-transform: uppercase;
         max-width: 140px;
         white-space: nowrap;
         overflow: hidden;
@@ -416,15 +374,15 @@
     }
 
     .time {
-        color: #88bbaa;
+        color: var(--text-muted);
         font-size: 0.7rem;
     }
 
     .card-body {
         display: flex;
         flex-direction: column;
-        gap: 4px;
-        font-size: 0.75rem;
+        gap: 8px;
+        font-size: 0.78rem;
     }
 
     .location {
@@ -438,13 +396,13 @@
     }
 
     .label {
-        color: #557799;
+        color: var(--text-muted);
         font-weight: bold;
-        min-width: 32px;
+        min-width: 58px;
     }
 
     .value {
-        color: #cccccc;
+        color: var(--text-main);
     }
 
     .text-truncate {
@@ -459,59 +417,55 @@
         gap: 6px;
         margin-top: 4px;
         padding-top: 4px;
-        border-top: 1px solid rgba(136, 170, 255, 0.15);
+        border-top: 1px solid var(--border-color);
     }
 
     .desc-text {
         white-space: normal;
         word-wrap: break-word;
         line-height: 1.3;
-        color: #aabbcc;
+        color: var(--text-dark);
         flex: 1;
     }
 
     .details {
         margin-top: 4px;
         padding-top: 4px;
-        border-top: 1px solid rgba(136, 170, 255, 0.1);
+        border-top: 1px solid var(--border-color);
         font-size: 0.7rem;
     }
 
     .detail-line {
-        color: #8899aa;
+        color: var(--text-muted);
         padding: 1px 0;
         white-space: normal;
         word-wrap: break-word;
     }
 
     .close-btn {
-        background: rgba(255, 51, 51, 0.1);
-        border: 1px solid rgba(255, 51, 51, 0.3);
-        color: #ff5555;
-        border-radius: 4px;
-        corner-shape: squircle;
-        width: 20px;
-        height: 20px;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        font-size: 14px;
-        line-height: 1;
-        cursor: pointer;
+        width: 34px;
+        height: 34px;
+        display: grid;
+        place-items: center;
         padding: 0;
-        transition: all 0.2s;
+        border: 0;
+        border-radius: 10px;
+        color: var(--text-muted);
+        background: var(--bg-surface-elevated);
+        cursor: pointer;
+        transition: background .2s, color .2s, transform .2s var(--ease-out);
     }
 
-    .close-btn:hover {
-        background: rgba(255, 51, 51, 0.3);
-        color: #fff;
-    }
+    .close-btn:hover { background: var(--hover-bg); color: var(--text-main); }
+    .close-btn:active { transform: scale(.95); }
 
     .sev-pill {
-        font-size: 0.6rem;
-        font-weight: 900;
-        border: 1px solid;
-        border-radius: 4px;
+        font-size: 0.65rem;
+        font-weight: 700;
+        color: var(--text-main);
+        background: color-mix(in srgb, var(--severity-color) 12%, var(--bg-surface));
+        border: 1px solid color-mix(in srgb, var(--severity-color) 40%, var(--border-color));
+        border-radius: 7px;
         corner-shape: squircle;
         padding: 1px 4px;
         line-height: 1;

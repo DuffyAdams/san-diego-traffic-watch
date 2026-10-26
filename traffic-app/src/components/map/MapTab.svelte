@@ -8,10 +8,14 @@
     import { t } from "../../utils/i18n.js";
     import { fade, motionDuration } from "../../utils/motion.js";
     import { pageVisible } from "../../stores/pageActivity.js";
+    import { themedMapStyle, applyMapTheme } from "../../utils/mapTheme.js";
 
     // We no longer rely on the parent's paginated feed.
     // MapTab fetches its own complete dataset.
     export let isVisible = false;
+    export let darkMode = true;
+
+    $: if (map) applyMapTheme(map, darkMode);
     let allIncidents = [];
     let activeIncidents = [];
 
@@ -275,6 +279,7 @@
     $: if (map && $mapPanTo) {
         const panData = $mapPanTo;
         $mapPanTo = null; // Reset early
+        $activeMarkerId = panData.id;
         // The container might just have been unhidden, so wait a tick, resize, then fly
         setTimeout(() => {
             if (map) {
@@ -289,7 +294,6 @@
                     bearing: MAP_BEARING,
                     duration: motionDuration(1200),
                 });
-                $activeMarkerId = panData.id;
             }
         }, 150);
     }
@@ -303,11 +307,11 @@
             maplibregl = libraries.maplibregl;
             if (isDestroyed || map || !mapContainer) return;
 
-        // DEFCON-style dark command center map
+        // Local vector tiles use a palette matched to the selected app theme.
         /** @type {import('maplibre-gl').StyleSpecification} */
             const style = {
             version: 8,
-            name: "DEFCON Dark",
+            name: "San Diego Watch",
             light: {
                 anchor: "viewport",
                 color: "#d7e3ff",
@@ -837,7 +841,7 @@
 
             map = new maplibregl.Map({
                 container: mapContainer,
-                style: style,
+                style: themedMapStyle(style, darkMode),
                 center: [-117.1611, 32.7157], // San Diego coordinates
                 zoom: 10.8,
                 pitch: MAP_PITCH,
@@ -873,10 +877,10 @@
             }
 
             map.on("load", () => {
+                applyMapTheme(map, darkMode);
                 mapReady = true;
                 mapLoadError = "";
                 scheduleMapResize();
-                console.log("MapLibre GL map loaded with PMTiles — DEFCON theme");
             });
 
             map.on("error", (event) => {
@@ -981,12 +985,12 @@
         }
     }
 
-    function getSourceColor(source) {
-        if (source === "CHP") return "#ffaa33";
-        if (source === "SDPD") return "#3366ff";
-        if (source === "SDSO") return "#00ccff"; // Distinct cyan color for sheriff
-        if (source === "SDFD") return "#ff3333";
-        return "#888888";
+    function getSourceColor(source, darkMode) {
+        if (source === "CHP") return darkMode ? "#ffc073" : "#985000";
+        if (source === "SDPD") return darkMode ? "#9bb9ff" : "#315aaf";
+        if (source === "SDSO") return darkMode ? "#81d4e8" : "#08758f";
+        if (source === "SDFD") return darkMode ? "#ff9a9f" : "#b52c36";
+        return darkMode ? "#c9cfda" : "#586578";
     }
 </script>
 
@@ -1002,6 +1006,7 @@
             <button
                 class="filter-btn"
                 class:active={showCHP}
+                aria-pressed={showCHP}
                 on:click={() => toggleFilter("CHP")}
                 type="button"
             >
@@ -1009,11 +1014,12 @@
                     class="filter-dot"
                     style="background: {showCHP ? '#ffaa33' : '#555'};"
                 ></span>
-                TRAFFIC
+                Traffic
             </button>
             <button
                 class="filter-btn"
                 class:active={showSDPD && showSDSO}
+                aria-pressed={showSDPD && showSDSO}
                 on:click={() => toggleFilter("POLICE")}
                 type="button"
             >
@@ -1021,11 +1027,12 @@
                     class="filter-dot"
                     style="background: {(showSDPD && showSDSO) ? 'linear-gradient(135deg, #3366ff 50%, #00ccff 50%)' : '#555'};"
                 ></span>
-                POLICE / SHERIFF
+                Police / Sheriff
             </button>
             <button
                 class="filter-btn"
                 class:active={showSDFD}
+                aria-pressed={showSDFD}
                 on:click={() => toggleFilter("SDFD")}
                 type="button"
             >
@@ -1033,14 +1040,14 @@
                     class="filter-dot"
                     style="background: {showSDFD ? '#ff3333' : '#555'};"
                 ></span>
-                FIRE
+                Fire
             </button>
         </div>
     </div>
 
     <div class="incident-log">
         <div class="log-header">
-            <h3>INCIDENT LOG ({activeIncidents.length})</h3>
+            <h3>Incident log <span class="log-count">{activeIncidents.length}</span></h3>
         </div>
         <div class="log-list">
             {#each activeIncidents as incident (incident.renderKey)}
@@ -1058,9 +1065,9 @@
                         >
                         <span
                             class="log-source"
-                            style="color: {getSourceColor(incident.source)}"
+                            style="color: {getSourceColor(incident.source, darkMode)}"
                         >
-                            [{incident.source || "UNK"}]
+                            {incident.source || "Unknown"}
                         </span>
                     </div>
                     <div class="log-desc">
@@ -1075,7 +1082,7 @@
                 </button>
             {/each}
             {#if activeIncidents.length === 0}
-                <div class="empty-log">NO ACTIVE INCIDENTS</div>
+                <div class="empty-log">No active incidents</div>
             {/if}
         </div>
     </div>
@@ -1103,13 +1110,7 @@
         border: 1px solid var(--border-color);
         overflow: hidden;
         position: relative;
-        background:
-            radial-gradient(
-                circle at 50% 45%,
-                rgba(51, 102, 255, 0.14) 0%,
-                rgba(8, 9, 10, 0.94) 58%,
-                #040506 100%
-            );
+        background: var(--map-placeholder);
         box-shadow: var(--shadow-md);
     }
 
@@ -1125,7 +1126,7 @@
         border-radius: 12px;
         corner-shape: squircle;
         color: var(--text-muted);
-        background: #151922;
+        background: var(--bg-surface);
         box-shadow: var(--shadow-sm);
         font-size: 0.82rem;
         text-align: center;
@@ -1133,7 +1134,7 @@
     }
 
     .map-status.error {
-        color: #fecaca;
+        color: var(--error-color);
         border-color: rgba(248, 113, 113, 0.4);
     }
 
@@ -1174,11 +1175,11 @@
         gap: 6px;
         min-height: 38px;
         padding: 7px 12px;
-        background: #1b1f28;
-        border: 1px solid rgba(255,255,255,.14);
+        background: var(--bg-surface);
+        border: 1px solid var(--border-color);
         border-radius: 12px;
         corner-shape: squircle;
-        color: #a5adba;
+        color: var(--text-muted);
         font-size: 0.72rem;
         font-weight: 680;
         cursor: pointer;
@@ -1187,14 +1188,14 @@
     }
 
     .filter-btn.active {
-        color: #f4f7fb;
-        border-color: rgba(136, 170, 255, 0.5);
-        background: #10141c;
+        color: var(--text-main);
+        border-color: var(--border-focus);
+        background: var(--bg-surface);
     }
 
     .filter-btn:hover {
         border-color: rgba(136, 170, 255, 0.6);
-        background: #111d2c;
+        background: var(--bg-surface-elevated);
     }
 
     .filter-dot {
@@ -1205,8 +1206,8 @@
     }
 
     :global(.maplibregl-ctrl-group) {
-        background: #1b1f28 !important;
-        border: 1px solid rgba(255,255,255,.14) !important;
+        background: var(--bg-surface) !important;
+        border: 1px solid var(--border-color) !important;
         border-radius: 13px !important;
         corner-shape: squircle;
         overflow: hidden;
@@ -1215,25 +1216,25 @@
 
     :global(.maplibregl-ctrl-group button) {
         background: transparent !important;
-        border-bottom: 1px solid rgba(255,255,255,.1) !important;
+        border-bottom: 1px solid var(--border-color) !important;
     }
 
     :global(.maplibregl-ctrl-group button:last-child) {
         border-bottom: none !important;
     }
 
-    :global(.maplibregl-ctrl-icon) {
-        filter: invert(1) sepia(0.3) hue-rotate(90deg);
+    :global(body.dark-mode .maplibregl-ctrl-icon) {
+        filter: invert(1);
     }
 
     :global(.maplibregl-ctrl-attrib) {
-        background: rgba(0, 0, 0, 0.5) !important;
-        color: #334433 !important;
+        background: var(--bg-surface) !important;
+        color: var(--text-muted) !important;
         font-size: 10px !important;
     }
 
     :global(.maplibregl-ctrl-attrib a) {
-        color: #446644 !important;
+        color: var(--accent-primary) !important;
     }
 
     /* Incident Log Styles */
@@ -1270,7 +1271,7 @@
 
     .log-header {
         padding: 16px 18px;
-        background: var(--bg-surface-elevated);
+        background: transparent;
         border-bottom: 1px solid var(--border-color);
         display: flex;
         justify-content: space-between;
@@ -1284,13 +1285,15 @@
         letter-spacing: -0.01em;
     }
 
+    .log-count { color: var(--text-muted); font-size: .75rem; font-weight: 600; margin-left: .25rem; }
+
     .log-list {
         flex: 1;
         overflow-y: auto;
-        padding: 8px;
+        padding: 0 12px;
         display: flex;
         flex-direction: column;
-        gap: 6px;
+        gap: 0;
     }
 
     .log-list::-webkit-scrollbar {
@@ -1298,11 +1301,11 @@
     }
 
     .log-list::-webkit-scrollbar-track {
-        background: #05080c;
+        background: transparent;
     }
 
     .log-list::-webkit-scrollbar-thumb {
-        background: #2a3b5c;
+        background: var(--text-muted);
         border-radius: 3px;
         corner-shape: squircle;
     }
@@ -1311,27 +1314,25 @@
         width: 100%;
         color: inherit;
         text-align: left;
-        background: var(--bg-surface-elevated);
-        border: 1px solid var(--border-color);
-        border-radius: 14px;
-        corner-shape: squircle;
-        padding: 9px 11px;
+        background: transparent;
+        border: 0;
+        border-bottom: 1px solid var(--border-color);
+        border-radius: 10px;
+        padding: 12px 10px;
         cursor: pointer;
         transition: all 0.2s ease;
         position: relative;
     }
 
     .log-item:hover {
-        background: var(--primary-lightest);
-        border-color: rgba(136, 170, 255, 0.4);
-        transform: translateX(4px);
+        background: var(--hover-bg);
+        border-color: var(--border-color);
     }
 
     .log-item.selected {
-        background: var(--primary-lightest);
-        border-color: rgba(136, 170, 255, 0.8);
-        box-shadow: 0 8px 22px rgba(20,30,50,.12);
-        border-left: 3px solid #88aaff;
+        background: color-mix(in srgb, var(--accent-primary) 8%, var(--bg-surface));
+        border-color: transparent;
+        box-shadow: none;
     }
 
     .log-item.inactive {
@@ -1350,7 +1351,7 @@
     }
 
     .log-time {
-        color: #88aaff;
+        color: var(--accent-primary);
     }
 
     .log-source {
@@ -1377,9 +1378,8 @@
     .empty-log {
         text-align: center;
         padding: 2rem 0;
-        color: #445566;
+        color: var(--text-muted);
         font-size: 0.8rem;
-        letter-spacing: 0.1em;
     }
 
     @media (max-width: 640px) {

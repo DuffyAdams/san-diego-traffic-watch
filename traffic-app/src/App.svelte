@@ -1,5 +1,8 @@
 <script>
   import { onMount } from "svelte";
+  import SearchX from "lucide-svelte/icons/search-x";
+  import Inbox from "lucide-svelte/icons/inbox";
+  import WifiOff from "lucide-svelte/icons/wifi-off";
   import { fade } from "./utils/motion.js";
   import { expandPanel } from "./utils/expandPanel.js";
   import { pageVisible } from "./stores/pageActivity.js";
@@ -136,6 +139,7 @@
   let shareRequest = null;
   let loading = true;
   let hasLoadedFeed = false;
+  let feedError = false;
   let animateFeedEntrance = true;
   let darkMode = true;
   let accessibilityMode = false;
@@ -537,33 +541,11 @@
           lastCursor = null;
           allPostsLoaded = true;
           hasLoadedFeed = true;
-          posts = [
-            {
-              id: "error-fallback",
-              compositeId: "error-fallback",
-              timestamp: new Date().toISOString(),
-              time: t("fallback.error"),
-              description: t("state.loadIncidentsUnavailable"),
-              showFullDescription: false,
-              location: t("fallback.notAvailable"),
-              neighborhood: "",
-              latitude: null,
-              longitude: null,
-              image: "",
-              likes: 0,
-              comments: [],
-              newComment: "",
-              showComments: false,
-              type: t("fallback.error"),
-              likeError: "",
-              commentError: "",
-              likeErrorAnimation: false,
-              active: false,
-              liking: false,
-              severity: null,
-              likedByUser: false,
-            },
-          ];
+          posts = [];
+          feedError = true;
+        } else {
+          // A failed page must be retried with the same cursor.
+          currentPage = Math.max(1, currentPage - 1);
         }
       }
     } finally {
@@ -590,6 +572,7 @@
 
     // Reset pagination only when the winning request commits its results.
     if (replaceFeed) {
+      feedError = false;
       seenCompositeKeys.clear();
       lastCursor = null;
     }
@@ -1327,7 +1310,7 @@
   <!-- Load the map tab lazily, then keep it mounted after the first open -->
   {#if MapTabComponent}
     <div style={activeSource === "map" ? "" : "display:none"}>
-      <svelte:component this={MapTabComponent} isVisible={activeSource === "map"} />
+      <svelte:component this={MapTabComponent} isVisible={activeSource === "map"} {darkMode} />
     </div>
   {/if}
 
@@ -1339,17 +1322,25 @@
             <SkeletonCard />
           {/each}
         </div>
+      {:else if feedError}
+        <div class="empty-state" role="alert" in:fade={{ duration: 150 }}>
+          <div class="empty-icon"><WifiOff size={25} /></div>
+          <p>{t("state.loadIncidentsUnavailable")}</p>
+          <p>Check your connection and try again.</p>
+          <button class="empty-action" type="button" disabled={loading} on:click={fetchIncidents}>{loading ? "Trying again…" : "Try again"}</button>
+        </div>
       {:else if posts.length === 0}
         <div class="empty-state" in:fade={{ duration: 150 }}>
-          <div class="empty-icon">📂</div>
+          <div class="empty-icon"><Inbox size={25} /></div>
           <p>{t("state.noIncidentsTitle")}</p>
           <p>{t("state.noIncidentsSubtitle")}</p>
         </div>
       {:else if displayPosts.length === 0}
         <div class="empty-state" in:fade={{ duration: 150 }}>
-          <div class="empty-icon">🔍</div>
+          <div class="empty-icon"><SearchX size={25} /></div>
           <p>{t("state.noSearchTitle")}</p>
           <p>{t("state.noSearchSubtitle")}</p>
+          <button class="empty-action" type="button" on:click={() => (searchQuery = "")}>Show all incidents</button>
         </div>
       {:else if condensedView}
         {#if PostTableComponent}
@@ -1378,6 +1369,7 @@
               {animateFeedEntrance}
               {postsPerPage}
               {searchQuery}
+              {darkMode}
               suspendMiniMaps={suspendFeedMiniMaps}
               on:like={handlePostLike}
               on:toggleComments={handlePostToggleComments}
@@ -1559,11 +1551,12 @@
     }
   }
 
-  .empty-icon {
-    font-size: 2.5rem;
-    margin-bottom: 1rem;
-    opacity: 0.75;
-  }
+  .empty-icon { width: 58px; height: 58px; display: grid; place-items: center; margin: 0 auto 1rem; color: var(--accent-primary); background: var(--primary-lightest); border-radius: 18px; }
+  .empty-state p:first-of-type { color: var(--text-main); font-weight: 700; font-size: 1.05rem; margin: 0 0 .4rem; }
+  .empty-state p { margin: 0; }
+  .empty-action { margin-top: 1.25rem; padding: .65rem 1rem; border: 1px solid var(--border-color); border-radius: 10px; background: var(--primary-lightest); color: var(--accent-primary); font-weight: 700; cursor: pointer; transition: transform .2s var(--ease-out), background .2s; }
+  .empty-action:hover:not(:disabled) { background: var(--hover-bg); transform: translateY(-2px); }
+  .empty-action:disabled { opacity: .65; cursor: wait; }
 
   /* Scroll indicator */
   .scroll-indicator {
@@ -1641,11 +1634,7 @@
     display: inline-flex;
     align-items: center;
     gap: 0.5rem;
-    background: var(--bg-surface-elevated);
-    border: 1px solid var(--border-color);
-    padding: 0.65rem 1.25rem;
-    border-radius: 999px;
-    box-shadow: var(--shadow-sm);
+    padding: 0.3rem 0;
   }
 
   .footer-decorator {

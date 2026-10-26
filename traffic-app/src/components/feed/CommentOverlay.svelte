@@ -176,11 +176,7 @@
         color: var(--text-muted);
         text-align: center;
         padding: 1rem 0;
-        background-color: var(--bg-surface-elevated);
-        border-radius: 14px;
-        corner-shape: squircle;
         opacity: 0.8;
-        border: 1px solid var(--border-color);
     }
 
     .comment {
@@ -242,11 +238,8 @@
     }
 
     .comment-content {
-        background-color: rgba(51, 102, 255, 0.05);
-        padding: 0.6rem 0.8rem;
-        border-radius: 4px 14px 14px 14px;
-        corner-shape: squircle;
-        border: 1px solid var(--border-color);
+        padding: 0.2rem 0;
+        border: 0;
         font-size: 0.9rem;
         line-height: 1.4;
         color: var(--text-main);

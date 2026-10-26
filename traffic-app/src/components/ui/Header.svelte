@@ -52,7 +52,7 @@
             <div class="live-status" aria-label={t("header.feedStatus", { time: currentTime })}>
                 <span class="status-indicator"><span></span></span>
                 <div>
-                    <strong>Live feed</strong>
+                    <strong>Local time</strong>
                     <small>{currentTime}</small>
                 </div>
             </div>

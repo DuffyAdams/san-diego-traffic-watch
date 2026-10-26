@@ -467,11 +467,10 @@
         color: var(--text-muted);
         position: relative;
         text-align: left;
-        background: var(--bg-surface-elevated);
-        padding: 0.85rem;
-        border: 1px solid var(--border-color);
-        border-radius: 14px;
-        corner-shape: squircle;
+        background: transparent;
+        padding: 0;
+        border: 0;
+        border-radius: 0;
     }
 
     .description-text {

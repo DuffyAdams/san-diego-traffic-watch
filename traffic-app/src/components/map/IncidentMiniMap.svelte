@@ -42,12 +42,16 @@
     import { pageVisible } from "../../stores/pageActivity.js";
     import { t } from "../../utils/i18n.js";
     import { shareableMap } from "../../utils/shareImage.js";
+    import { themedMapStyle, applyMapTheme } from "../../utils/mapTheme.js";
 
     export let latitude = null;
     export let longitude = null;
     export let type = "Incident";
     export let active = false;
     export let deferActivation = false;
+    export let darkMode = true;
+
+    $: if (map) applyMapTheme(map, darkMode);
 
     const MINI_MAP_ZOOM = 14.35;
     const MINI_MAP_PITCH = 58;
@@ -267,7 +271,7 @@
         try {
             map = new maplibregl.Map({
                 container: mapContainer,
-                style: getStyle(),
+                style: themedMapStyle(getStyle(), darkMode),
                 center: [longitude, latitude],
                 zoom: MINI_MAP_ZOOM,
                 pitch: MINI_MAP_PITCH,
@@ -293,6 +297,7 @@
         });
 
         map.once("load", () => {
+            applyMapTheme(map, darkMode);
             updatePosition();
             requestAnimationFrame(() => {
                 if (map) {
@@ -659,7 +664,7 @@
         width: 100%;
         height: 100%;
         overflow: hidden;
-        background: #101317;
+        background: var(--map-placeholder);
     }
 
     .mini-map-fallback,
@@ -670,11 +675,10 @@
         height: 100%;
     }
 
-    /* A snapshot of this renderer gives the skeleton the same streets,
-       highway colors, buildings, and camera angle as the loaded maps. */
+    /* A neutral placeholder matches the selected theme while tiles load. */
     .mini-map-fallback {
-        background: #101317 url("/map-loading.jpg") center / cover no-repeat;
-        filter: blur(7px) saturate(0.7);
+        background: var(--map-placeholder);
+        filter: none;
         transform: scale(1.1);
         opacity: 0.8;
         transition: opacity 320ms ease;
@@ -701,7 +705,7 @@
     }
 
     .mini-map {
-        background: #08090a;
+        background: var(--map-placeholder);
         opacity: 0;
         transition: opacity 320ms ease;
         z-index: 1;
@@ -720,10 +724,10 @@
         align-items: center;
         gap: 8px;
         padding: 7px 11px;
-        border: 1px solid rgb(148 174 205 / 12%);
+        border: 1px solid var(--border-color);
         border-radius: 999px;
-        background: rgb(14 21 31 / 90%);
-        color: #b5c4d7;
+        background: var(--bg-surface);
+        color: var(--text-muted);
         font-size: 11px;
         font-weight: 500;
         line-height: 1;
@@ -768,7 +772,7 @@
         border: 2px solid #ffffff;
         box-shadow:
             0 0 0 4px color-mix(in srgb, var(--marker-color) 20%, transparent),
-            0 0 16px color-mix(in srgb, var(--marker-color) 60%, transparent);
+            var(--shadow-sm);
         z-index: 2;
         transition: opacity 240ms ease;
     }
@@ -786,12 +790,7 @@
         border: 2px solid var(--marker-color);
         border-radius: 50%;
         pointer-events: none;
-        animation: miniPulse 1.8s ease-out infinite;
-    }
-
-    @keyframes miniPulse {
-        from { transform: scale(.8); opacity: .55; }
-        to { transform: scale(1.5); opacity: 0; }
+        opacity: .35;
     }
 
     @keyframes miniMapShimmer {
