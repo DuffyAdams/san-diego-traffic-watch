@@ -68,10 +68,19 @@
     let deactivationTimer = 0;
     let readyFallbackTimer = 0;
     let isNearViewport = false;
-    let canRenderMap = false;
-    let mapReady = false;
+    // Lifecycle of the WebGL map behind this card (replaces the old
+    // canRenderMap / mapReady / mapUnavailable booleans):
+    //
+    //   idle ──near viewport 250 ms, slot granted──▶ mounting ──first render──▶ ready
+    //   mounting | ready ──offscreen or hidden 700 ms, or evicted──▶ idle
+    //   mounting ──library or WebGL failure──▶ unavailable
+    //   unavailable ──offscreen or hidden 700 ms──▶ idle   (retried on return)
+    //
+    // `unavailable` used to be permanent. The usual cause is WebGL (context
+    // limits on mobile, a lost context), which a later attempt can survive.
+    /** @type {"idle" | "mounting" | "ready" | "unavailable"} */
+    let phase = "idle";
     let hasRenderedOnce = false;
-    let mapUnavailable = false;
     let isDestroyed = false;
     let initRequestId = 0;
     let lastCoordinateKey = "";
@@ -124,16 +133,21 @@
     const miniMapInstance = {
         deactivate() {
             cancelMapDeactivation();
-            canRenderMap = false;
+            phase = "idle";
+            initRequestId++;
             destroyMap(false);
         },
         isNearViewport() {
             return isNearViewport;
         },
         isMapReady() {
-            return mapReady;
+            return phase === "ready";
         },
     };
+
+    function hasMapSlot(state = phase) {
+        return state === "mounting" || state === "ready";
+    }
 
     function canActivateMap() {
         return $pageVisible && isNearViewport && (!deferActivation || hasRenderedOnce);
@@ -142,13 +156,12 @@
     function requestMapSlot() {
         if (!canActivateMap()) return;
         cancelMapDeactivation();
-        mapUnavailable = false;
         claimMiniMapSlot(miniMapInstance);
-        canRenderMap = true;
+        if (!hasMapSlot()) phase = "mounting";
     }
 
     function scheduleMapActivation() {
-        if (!canActivateMap() || canRenderMap || mapUnavailable || activationTimer) return;
+        if (!canActivateMap() || phase !== "idle" || activationTimer) return;
 
         activationTimer = window.setTimeout(() => {
             activationTimer = 0;
@@ -175,7 +188,8 @@
         deactivationTimer = window.setTimeout(() => {
             deactivationTimer = 0;
             if (isDestroyed || (isNearViewport && $pageVisible)) return;
-            canRenderMap = false;
+            // An unavailable map also returns to idle: the next entry retries it.
+            phase = "idle";
             initRequestId++;
             destroyMap();
         }, DEACTIVATION_DELAY_MS);
@@ -188,14 +202,14 @@
     }
 
     function markMapReady() {
-        if (!map || isDestroyed) return;
+        if (!map || isDestroyed || phase !== "mounting") return;
         clearReadyFallbackTimer();
-        mapReady = true;
+        phase = "ready";
         hasRenderedOnce = true;
     }
 
     function scheduleReadyFallback(delay = 700) {
-        if (readyFallbackTimer || mapReady || !map || isDestroyed) return;
+        if (readyFallbackTimer || phase !== "mounting" || !map || isDestroyed) return;
 
         readyFallbackTimer = window.setTimeout(() => {
             readyFallbackTimer = 0;
@@ -235,8 +249,7 @@
         const requestId = ++initRequestId;
         if (
             map ||
-            !canRenderMap ||
-            mapUnavailable ||
+            phase !== "mounting" ||
             longitude == null ||
             latitude == null ||
             !mapContainer
@@ -256,8 +269,7 @@
             isDestroyed ||
             requestId !== initRequestId ||
             map ||
-            !canRenderMap ||
-            mapUnavailable ||
+            phase !== "mounting" ||
             longitude == null ||
             latitude == null ||
             !mapContainer ||
@@ -265,8 +277,6 @@
         ) {
             return;
         }
-
-        mapReady = false;
 
         try {
             map = new maplibregl.Map({
@@ -321,12 +331,10 @@
         clearReadyFallbackTimer();
         map.remove();
         map = null;
-        mapReady = false;
     }
 
     function handleMapUnavailable() {
-        mapUnavailable = true;
-        canRenderMap = false;
+        phase = "unavailable";
         initRequestId++;
         destroyMap();
     }
@@ -572,8 +580,9 @@
         if (coordinateKey === lastCoordinateKey) return;
 
         lastCoordinateKey = coordinateKey;
-        mapUnavailable = false;
-        mapReady = false;
+        // Keep the slot and rebuild at the new position; give a failed map a new try.
+        if (hasMapSlot()) phase = "mounting";
+        else if (phase === "unavailable") phase = "idle";
         initRequestId++;
         destroyMap(false);
     }
@@ -607,10 +616,10 @@
     });
 
     $: resetForCoordinateChange(latitude, longitude);
-    $: if ($pageVisible && isNearViewport && (!deferActivation || hasRenderedOnce) && !canRenderMap && !mapUnavailable)
+    $: if ($pageVisible && isNearViewport && (!deferActivation || hasRenderedOnce) && phase === "idle")
         scheduleMapActivation();
     $: if (!$pageVisible) scheduleMapDeactivation();
-    $: if (isNearViewport && canRenderMap && mapContainer && latitude != null && longitude != null) void createMap();
+    $: if (isNearViewport && phase === "mounting" && mapContainer && latitude != null && longitude != null) void createMap();
     $: updatePosition();
 
     onDestroy(() => {
@@ -625,21 +634,21 @@
 
 <div
     class="mini-map-shell"
-    class:loading={!mapReady && !mapUnavailable && isNearViewport && $pageVisible}
-    class:pending={!mapReady}
+    class:loading={(phase === "idle" || phase === "mounting") && isNearViewport && $pageVisible}
+    class:pending={phase !== "ready"}
     bind:this={shell}
-    use:shareableMap={() => mapReady ? map : null}
+    use:shareableMap={() => phase === "ready" ? map : null}
     style="--marker-color: {markerColor};"
 >
     <div
-        class:ready={mapReady}
+        class:ready={phase === "ready"}
         class="mini-map-fallback"
         aria-hidden="true"
     >
     </div>
-    {#if canRenderMap}
+    {#if hasMapSlot(phase)}
         <div
-            class:ready={mapReady}
+            class:ready={phase === "ready"}
             class="mini-map"
             bind:this={mapContainer}
         ></div>
@@ -651,9 +660,9 @@
     >
         <IncidentIcon {type} />
     </div>
-    {#if !mapReady}
-        <div class="mini-map-status" class:visually-hidden={!mapUnavailable} role="status">
-            <span>{t(mapUnavailable ? "state.mapUnavailable" : "state.loadingMap")}</span>
+    {#if phase !== "ready"}
+        <div class="mini-map-status" class:visually-hidden={phase !== "unavailable"} role="status">
+            <span>{t(phase === "unavailable" ? "state.mapUnavailable" : "state.loadingMap")}</span>
         </div>
     {/if}
 </div>

@@ -317,6 +317,24 @@ class DescriptionJobTests(unittest.TestCase):
                 jobs.run_one(self.path, Mock(side_effect=ValueError('bad output')))
         self.assertEqual(self.row()['status'], 'failed')
 
+    def test_terminal_failure_clears_pending_marker(self):
+        self.save()
+        self.assertIsNotNone(self.row('incidents')['llm_pending_at'])
+        with patch.object(jobs, 'DESCRIPTION_MAX_ATTEMPTS', 2):
+            self.due()
+            jobs.run_one(self.path, Mock(side_effect=ValueError('bad output')))
+            # A retryable failure is still pending work.
+            self.assertEqual(self.row()['status'], 'pending')
+            self.assertIsNotNone(self.row('incidents')['llm_pending_at'])
+            self.due()
+            jobs.run_one(self.path, Mock(side_effect=ValueError('bad output')))
+        self.assertEqual(self.row()['status'], 'failed')
+        self.assertIsNone(self.row('incidents')['llm_pending_at'])
+        # New source facts make it pending again.
+        self.save(Location='I5 S / Other Rd')
+        self.assertEqual(self.row()['status'], 'pending')
+        self.assertIsNotNone(self.row('incidents')['llm_pending_at'])
+
 
 if __name__ == '__main__':
     unittest.main()

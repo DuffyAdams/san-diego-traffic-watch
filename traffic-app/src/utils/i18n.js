@@ -76,6 +76,7 @@ const messages = {
       title: ({ count }) => `Comments (${formatNumber(count)})`,
       empty: "Be the first to comment.",
       placeholder: "Write a comment...",
+      submitFailed: "Failed to submit comment.",
     },
     status: {
       active: "Active",
@@ -141,7 +142,9 @@ const messages = {
       noSearchTitle: "No incidents match your search.",
       noSearchSubtitle: "Try adjusting your query or loading more posts.",
       moreIncidentsAvailable: "More incidents available",
+      loadMoreFailed: "Couldn't load more incidents. Tap to try again.",
       loadIncidentsUnavailable: "Unable to load incidents at this time.",
+      mapLoadFailed: "The map couldn't load. Check your connection and reload the page.",
     },
     share: {
       title: "Share incident",
@@ -160,6 +163,7 @@ const messages = {
       failedLoadIncidents: "Failed to load incidents. Please check your connection and try again.",
       invalidIncidentData: "Received invalid data from server.",
       failedLoadIncidentStats: "Failed to load incident statistics.",
+      viewUnavailable: "Table view couldn't load. Showing cards instead.",
       failedLikePost: "Failed to like post. Please try again.",
       failedUnlikePost: "Failed to unlike post. Please try again.",
       commentLimitReached: "You can only leave 2 comments per post.",

@@ -43,7 +43,11 @@ const labels = {
 const rangeButtons = Array.from(document.querySelectorAll(".range-button"));
 let currentRange = "day";
 let refreshTimer = null;
-let inFlight = false;
+// Latest request wins. A range change made while a refresh is in flight aborts
+// that refresh instead of being dropped, so the data always matches the
+// highlighted range. A timer tick never interrupts a load already running.
+/** @type {AbortController | null} */
+let loadController = null;
 
 function formatNumber(value) {
   return Number(value || 0).toLocaleString();
@@ -266,25 +270,28 @@ function renderProbe(statusEl, latencyEl, probe) {
   return true;
 }
 
-async function fetchJson(url) {
-  const response = await fetch(url, { headers: { Accept: "application/json" } });
+async function fetchJson(url, signal) {
+  const response = await fetch(url, { headers: { Accept: "application/json" }, signal });
   if (!response.ok) {
     throw new Error(`${url} failed with ${response.status}`);
   }
   return response.json();
 }
 
-async function loadDashboard() {
-  if (inFlight) return;
-  inFlight = true;
+async function loadDashboard({ supersede = true } = {}) {
+  if (loadController && !supersede) return;
+  loadController?.abort();
+  const controller = new AbortController();
+  loadController = controller;
   setStatus("Refreshing", "default");
 
   try {
     const query = `date_filter=${encodeURIComponent(currentRange)}`;
     const [dashboard, stats] = await Promise.all([
-      fetchJson(`/api/dashboard_metrics?${query}`),
-      fetchJson(`/api/incident_stats?${query}`),
+      fetchJson(`/api/dashboard_metrics?${query}`, controller.signal),
+      fetchJson(`/api/incident_stats?${query}`, controller.signal),
     ]);
+    if (controller.signal.aborted) return;
 
     const ai = dashboard.llmUsage;
     if (ai) {
@@ -379,6 +386,7 @@ async function loadDashboard() {
     const tone = !siteOk || !apiOk ? "error" : (dashboard.scrapeHealthStatus === "Healthy" ? "live" : "warn");
     setStatus(`Live ${rangeLabel}`, tone);
   } catch (error) {
+    if (controller.signal.aborted) return;
     console.error(error);
     setStatus("Unavailable", "error");
     trafficPosture.textContent = "Unavailable";
@@ -388,7 +396,7 @@ async function loadDashboard() {
     loadExplainer.textContent = "The dashboard could not retrieve the latest operational data.";
     loadMeterFill.style.width = "0%";
   } finally {
-    inFlight = false;
+    if (loadController === controller) loadController = null;
   }
 }
 
@@ -401,10 +409,10 @@ for (const button of rangeButtons) {
   });
 }
 
-refreshButton.addEventListener("click", loadDashboard);
+refreshButton.addEventListener("click", () => loadDashboard());
 setRange(currentRange);
 loadDashboard();
-refreshTimer = setInterval(loadDashboard, 15000);
+refreshTimer = setInterval(() => loadDashboard({ supersede: false }), 15000);
 window.addEventListener("beforeunload", () => {
   if (refreshTimer) clearInterval(refreshTimer);
 });

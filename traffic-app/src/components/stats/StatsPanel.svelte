@@ -19,6 +19,13 @@
     export let eventsActive = 0;
     export let totalIncidents = 0;
     export let timeFilter = "day";
+    // The period the supplied data describes. It lags `timeFilter` while the
+    // next period's request is in flight, so the chart never reshapes one
+    // period's buckets under another period's labels.
+    export let dataPeriod = null;
+    // True while the data on screen is not yet for the selected period/source.
+    export let pending = false;
+    $: period = dataPeriod || timeFilter;
     export let hourlyData = [];
     export let previousPeriodData = null;
     export let incidentsByType = {};
@@ -41,11 +48,11 @@
     let hoveredIndex = null;
 
     $: expectedBucketCount =
-        timeFilter === "day"
+        period === "day"
             ? 24
-            : timeFilter === "week"
+            : period === "week"
               ? 7
-              : timeFilter === "month"
+              : period === "month"
                 ? 30
                 : 12;
     $: chartData = normalizeChartData(hourlyData, expectedBucketCount);
@@ -58,12 +65,12 @@
     $: currentPeriodLabel = t({
         day: "diagnostics.current24Hours", week: "diagnostics.current7Days",
         month: "diagnostics.current30Days", year: "diagnostics.current12Months",
-    }[timeFilter]);
+    }[period]);
     $: previousPeriodLabel = t({
         day: "diagnostics.previousWeek24Hours", week: "diagnostics.previous7Days",
         month: "diagnostics.previous30Days", year: "diagnostics.previous12Months",
-    }[timeFilter]);
-    $: unavailableLabel = t(timeFilter === "day" ? "diagnostics.previousWeekUnavailable" : "diagnostics.previousPeriodUnavailable");
+    }[period]);
+    $: unavailableLabel = t(period === "day" ? "diagnostics.previousWeekUnavailable" : "diagnostics.previousPeriodUnavailable");
     $: typeEntries = Object.entries(incidentsByType);
     $: locationEntries = Object.entries(topLocations);
     $: maxTypeCount = Math.max(...typeEntries.map(([, count]) => count), 1);
@@ -101,16 +108,16 @@
     }
 
     $: sectionTitle =
-        timeFilter === "day"
+        period === "day"
             ? t("diagnostics.activity24Hours")
-            : timeFilter === "week"
+            : period === "week"
               ? t("diagnostics.activity7Days")
-              : timeFilter === "month"
+              : period === "month"
                 ? t("diagnostics.activity30Days")
                 : t("diagnostics.yearlyActivity");
 
     $: chartLabels =
-        timeFilter === "day"
+        period === "day"
             ? Array.from({ length: 24 }, (_, i) => {
                   const time = new Date(
                       currentTime.getTime() - (23 - i) * 60 * 60 * 1000,
@@ -119,7 +126,7 @@
                       hour: "numeric",
                   });
               })
-            : timeFilter === "week"
+            : period === "week"
               ? Array.from({ length: 7 }, (_, i) => {
                     const date = new Date(currentTime);
                     date.setDate(date.getDate() - (6 - i));
@@ -127,7 +134,7 @@
                         weekday: "short",
                     });
                 })
-              : timeFilter === "month"
+              : period === "month"
                 ? Array.from({ length: 30 }, (_, i) => {
                       const date = new Date(currentTime);
                       date.setDate(date.getDate() - (29 - i));
@@ -225,10 +232,10 @@
     </div>
 
     <!-- Activity Chart -->
-    <div class="activity-chart-section">
+    <div class="activity-chart-section" class:pending aria-busy={pending}>
         <div class="activity-header">
             <span class="section-title">{sectionTitle}</span>
-            {#if timeFilter === "day"}
+            {#if period === "day"}
                 <div class="status-indicator" role="status">
                     <span class="status-dot" style="background-color: {statusColor};"></span>
                     <span class="status-text" style="color: {statusColor};"
@@ -249,7 +256,7 @@
         <div class="custom-chart-container">
             {#if chartData && chartData.length > 0}
                 <div class="chart-bars">
-                    {#each chartData as value, i (`${timeFilter}-${i}`)}
+                    {#each chartData as value, i (`${period}-${i}`)}
                         <!-- svelte-ignore a11y-no-static-element-interactions -->
                         <div
                             class="bar-wrapper"
@@ -270,10 +277,10 @@
                                 {/if}
                                 <div
                                     class="bar"
-                                    class:spike={timeFilter === "day" && activityStatus === "highActivity" && i === chartData.length - 1}
+                                    class:spike={period === "day" && activityStatus === "highActivity" && i === chartData.length - 1}
                                     style="height: {(value / yMax) * 100}%"
                                 >
-                                    {#if timeFilter === "day" && activityStatus === "highActivity" && i === chartData.length - 1}
+                                    {#if period === "day" && activityStatus === "highActivity" && i === chartData.length - 1}
                                         <div class="spike-glow"></div>
                                         <div class="spike-halo"></div>
                                     {/if}
@@ -298,20 +305,20 @@
                                     {/if}
                                 </div>
                             </div>
-                            <!-- X-axis labels (render a subset depending on timeFilter) -->
+                            <!-- X-axis labels (render a subset depending on period) -->
                             <div
                                 class="x-label-container"
-                                class:mobile-hide-label={i !== chartLabels.length - 1 && ((timeFilter === "day" && i % 6 !== 0) || (timeFilter === "year" && i % 3 !== 0))}
+                                class:mobile-hide-label={i !== chartLabels.length - 1 && ((period === "day" && i % 6 !== 0) || (period === "year" && i % 3 !== 0))}
                             >
-                                {#if timeFilter === "day"}
+                                {#if period === "day"}
                                     {#if i % 3 === 0 || i === chartLabels.length - 1}
                                         <span class="x-label">{chartLabels[i]}</span>
                                     {/if}
-                                {:else if timeFilter === "week"}
+                                {:else if period === "week"}
                                     <span class="x-label"
                                         >{chartLabels[i].split(" ")[0]}</span
                                     >
-                                {:else if timeFilter === "month"}
+                                {:else if period === "month"}
                                     {#if i % 5 === 0 || i === chartLabels.length - 1}
                                         <span class="x-label"
                                             >{chartLabels[i]}</span
@@ -410,6 +417,16 @@
 </div>
 
 <style>
+    .activity-chart-section {
+        transition: opacity 0.15s ease;
+    }
+
+    /* Dim only when a response is slow; fast responses never flash. */
+    .activity-chart-section.pending {
+        opacity: 0.55;
+        transition: opacity 0.2s ease 0.15s;
+    }
+
     /* Keep the expanded panel as one surface, separated by spacing and rules. */
     .event-counters {
         display: flex;

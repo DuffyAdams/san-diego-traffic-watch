@@ -28,13 +28,23 @@
     let isDestroyed = false;
     let resizeObserver;
     let resizeFrame = 0;
-    let mapReady = false;
-    let mapLoadError = "";
 
-    let showCHP = true;
-    let showSDPD = true;
-    let showSDSO = true;
-    let showSDFD = true;
+    // loading ──style loaded──▶ ready
+    //    ├──WebGL or style failure──▶ failed ──Try again──▶ loading
+    //    └──map library download failed──▶ needs-reload
+    // The old mapReady + mapLoadError pair said "try again" without offering
+    // a way to. A failed module fetch is cached by the browser until reload,
+    // so that case offers a reload instead of a retry that cannot succeed.
+    /** @type {"loading" | "ready" | "failed" | "needs-reload"} */
+    let mapStatus = "loading";
+    let mapError = "";
+    /** Replaced in onMount; restarts initialization after a failure. */
+    let retryMap = () => {};
+
+    // One switch per filter button. Police and Sheriff share a switch, so the
+    // two can no longer disagree (which the old pair of booleans allowed).
+    const SOURCE_LAYER = { CHP: "traffic", SDPD: "police", SDSO: "police", SDFD: "fire" };
+    let enabledLayers = { traffic: true, police: true, fire: true };
 
     const SAN_DIEGO_BOUNDS = [
         [-117.35, 32.45], // Southwest corner
@@ -152,16 +162,9 @@
         });
     }
 
-    function toggleFilter(source) {
-        if (source === "CHP") showCHP = !showCHP;
-        else if (source === "POLICE") {
-            // Toggle both Police and Sheriff together based on Police's current state
-            const toggledState = !showSDPD;
-            showSDPD = toggledState;
-            showSDSO = toggledState;
-        }
-        else if (source === "SDFD") showSDFD = !showSDFD;
-        updateMarkers();
+    /** @param {"traffic" | "police" | "fire"} layer */
+    function toggleLayer(layer) {
+        enabledLayers = { ...enabledLayers, [layer]: !enabledLayers[layer] };
     }
 
     async function fetchAllIncidents() {
@@ -191,7 +194,6 @@
                     details: Array.isArray(inc.Details) ? inc.Details : [],
                     severity: inc.severity ?? null,
                 }));
-            updateMarkers();
         } catch (err) {
             if (!controller.signal.aborted) console.error("MapTab: Error fetching incidents:", err);
         } finally {
@@ -255,12 +257,9 @@
         activeIncidents = allIncidents
             .filter((inc) => {
                 if (inc.latitude == null || inc.longitude == null) return false;
-                // Source filter
-                if (inc.source === "CHP" && !showCHP) return false;
-                if (inc.source === "SDPD" && !showSDPD) return false;
-                if (inc.source === "SDSO" && !showSDSO) return false;
-                if (inc.source === "SDFD" && !showSDFD) return false;
-                
+                const layer = SOURCE_LAYER[inc.source];
+                if (layer && !enabledLayers[layer]) return false;
+
                 return inc.active;
             })
             .sort(
@@ -302,8 +301,18 @@
         isDestroyed = false;
 
         async function initializeMap() {
-            mapLoadError = "";
-            const libraries = await loadMapLibraries();
+            mapStatus = "loading";
+            mapError = "";
+            let libraries;
+            try {
+                libraries = await loadMapLibraries();
+            } catch (error) {
+                console.error("MapTab: map libraries failed to load", error);
+                if (isDestroyed) return;
+                mapStatus = "needs-reload";
+                mapError = "The map could not start. Check your connection and reload the page.";
+                return;
+            }
             maplibregl = libraries.maplibregl;
             if (isDestroyed || map || !mapContainer) return;
 
@@ -878,15 +887,18 @@
 
             map.on("load", () => {
                 applyMapTheme(map, darkMode);
-                mapReady = true;
-                mapLoadError = "";
+                mapStatus = "ready";
+                mapError = "";
                 scheduleMapResize();
             });
 
             map.on("error", (event) => {
                 console.warn("MapTab: map resource failed to load", event?.error || event);
-                if (!mapReady) {
-                    mapLoadError = "Map tiles could not be loaded. Check your connection and try again.";
+                // After load, a missing tile is not a failed map. Before it, the
+                // style may still finish loading, which moves to ready.
+                if (mapStatus !== "ready") {
+                    mapStatus = "failed";
+                    mapError = "Map tiles could not be loaded. Check your connection and try again.";
                 }
             });
 
@@ -900,27 +912,42 @@
             });
         }
 
-        void initializeMap().catch((error) => {
-            console.error("MapTab: failed to initialize map", error);
-            mapLoadError = "The map could not start. Check your connection and try again.";
-        });
+        function startMap() {
+            void initializeMap().catch((error) => {
+                console.error("MapTab: failed to initialize map", error);
+                if (isDestroyed) return;
+                mapStatus = "failed";
+                mapError = "The map could not start. Check your connection and try again.";
+            });
+        }
+
+        retryMap = () => {
+            if (mapStatus !== "failed") return;
+            teardownMap();
+            startMap();
+        };
+
+        startMap();
 
         return () => {
             isDestroyed = true;
-            stopPolling();
-            stopResizeObserver();
-            if (map) {
-                // Remove all markers before destroying map
-                Object.values(markers).forEach((markerEntry) => {
-                    markerEntry.marker.remove();
-                    unmount(markerEntry.component);
-                });
-                markers = {};
-                map.remove();
-                map = undefined;
-            }
+            teardownMap();
         };
     });
+
+    function teardownMap() {
+        stopPolling();
+        stopResizeObserver();
+        if (!map) return;
+        // Remove all markers before destroying map
+        Object.values(markers).forEach((markerEntry) => {
+            markerEntry.marker.remove();
+            unmount(markerEntry.component);
+        });
+        markers = {};
+        map.remove();
+        map = undefined;
+    }
 
     function updateMarkers(incidentsToRender) {
         if (!map || !incidentsToRender) return;
@@ -997,48 +1024,56 @@
 <div class="map-layout">
     <div class="map-wrapper">
         <div class="map-container" bind:this={mapContainer}></div>
-        {#if !mapReady}
-            <div class:error={Boolean(mapLoadError)} class="map-status" role="status">
-                {mapLoadError || "Loading map…"}
+        {#if mapStatus === "loading"}
+            <div class="map-status" role="status">Loading map…</div>
+        {:else if mapStatus === "failed"}
+            <div class="map-status error" role="alert">
+                <p>{mapError}</p>
+                <button class="map-retry" type="button" on:click={retryMap}>Try again</button>
+            </div>
+        {:else if mapStatus === "needs-reload"}
+            <div class="map-status error" role="alert">
+                <p>{mapError}</p>
+                <button class="map-retry" type="button" on:click={() => location.reload()}>Reload page</button>
             </div>
         {/if}
         <div class="map-filters">
             <button
                 class="filter-btn"
-                class:active={showCHP}
-                aria-pressed={showCHP}
-                on:click={() => toggleFilter("CHP")}
+                class:active={enabledLayers.traffic}
+                aria-pressed={enabledLayers.traffic}
+                on:click={() => toggleLayer("traffic")}
                 type="button"
             >
                 <span
                     class="filter-dot"
-                    style="background: {showCHP ? '#ffaa33' : '#555'};"
+                    style="background: {enabledLayers.traffic ? '#ffaa33' : '#555'};"
                 ></span>
                 Traffic
             </button>
             <button
                 class="filter-btn"
-                class:active={showSDPD && showSDSO}
-                aria-pressed={showSDPD && showSDSO}
-                on:click={() => toggleFilter("POLICE")}
+                class:active={enabledLayers.police}
+                aria-pressed={enabledLayers.police}
+                on:click={() => toggleLayer("police")}
                 type="button"
             >
                 <span
                     class="filter-dot"
-                    style="background: {(showSDPD && showSDSO) ? 'linear-gradient(135deg, #3366ff 50%, #00ccff 50%)' : '#555'};"
+                    style="background: {enabledLayers.police ? 'linear-gradient(135deg, #3366ff 50%, #00ccff 50%)' : '#555'};"
                 ></span>
                 Police / Sheriff
             </button>
             <button
                 class="filter-btn"
-                class:active={showSDFD}
-                aria-pressed={showSDFD}
-                on:click={() => toggleFilter("SDFD")}
+                class:active={enabledLayers.fire}
+                aria-pressed={enabledLayers.fire}
+                on:click={() => toggleLayer("fire")}
                 type="button"
             >
                 <span
                     class="filter-dot"
-                    style="background: {showSDFD ? '#ff3333' : '#555'};"
+                    style="background: {enabledLayers.fire ? '#ff3333' : '#555'};"
                 ></span>
                 Fire
             </button>
@@ -1136,6 +1171,22 @@
     .map-status.error {
         color: var(--error-color);
         border-color: rgba(248, 113, 113, 0.4);
+        pointer-events: auto;
+    }
+
+    .map-status p {
+        margin: 0;
+    }
+
+    .map-retry {
+        margin-top: 0.6rem;
+        padding: 0.45rem 0.85rem;
+        border: 1px solid var(--border-color);
+        border-radius: 10px;
+        background: var(--primary-lightest);
+        color: var(--accent-primary);
+        font-weight: 700;
+        cursor: pointer;
     }
 
     @media (min-width: 1024px) {

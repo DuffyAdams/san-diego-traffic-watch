@@ -13,6 +13,7 @@ This `tests/` workspace now contains two kinds of tests:
 - `specs/edge-cases.spec.js`: empty search states and incident API failure handling
 - `specs/release-readiness.spec.js`: console/network smoke checks and responsive layout sanity checks
 - `specs/performance-polish.spec.js`: shared timestamp timers, visibility-aware polling, filter races, and reduced motion
+- `specs/state-machines.spec.js`: feed, pagination, connectivity, stats-period, like/comment, swipe, and map failure/recovery states
 - `frontend-performance.test.mjs`: refresh identity, ordering, local state, and cached formatting (`npm run test:unit`)
 - `reporters/defect-reporter.mjs`: writes JSON and Markdown defect summaries into `artifacts/defects/`
 

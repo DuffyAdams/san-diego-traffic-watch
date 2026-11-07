@@ -29,8 +29,9 @@ export function loadMapLibraries() {
                 return { maplibregl };
             })
             .catch((error) => {
-                // A transient chunk/network failure should be retryable the next
-                // time a map enters the viewport.
+                // Don't keep the rejected promise. Browsers cache a failed module
+                // fetch until reload, so this mostly helps failures in the setup
+                // above; callers should still treat a rejection as lasting.
                 librariesPromise = null;
                 throw error;
             });

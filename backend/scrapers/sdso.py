@@ -1,5 +1,6 @@
 """San Diego Sheriff's Office (SDSO) incident scraper with 5-minute result cache."""
 
+import copy
 import time
 from datetime import datetime
 
@@ -8,7 +9,7 @@ import requests
 from ..config import SDSO_API_URL, HEADERS, HTTP_TIMEOUT_SECONDS
 from ..config import ensure_pst, now_pst
 from ..logging_utils import safe_print
-from . import ScraperError
+from . import ScraperError, SourceSnapshot
 
 # ── Module-level cache to throttle SDSO requests (max once per 5 min) ──────
 _last_fetch: float = 0
@@ -21,7 +22,9 @@ def scrape_sdso_incidents():
     global _last_fetch, _cache
 
     if time.time() - _last_fetch < _CACHE_TTL:
-        return _cache
+        # Serving our own cache is not a new observation of the source, and the
+        # monitor mutates records it processes, so hand out a copy.
+        return SourceSnapshot(copy.deepcopy(_cache), fresh=False)
 
     if not SDSO_API_URL:
         safe_print("SDSO: SDSO_API_URL not configured, skipping.")
@@ -79,8 +82,8 @@ def scrape_sdso_incidents():
 
         safe_print(f"SDSO: Found {len(incidents)} incidents.")
         _last_fetch = time.time()
-        _cache      = incidents
-        return incidents
+        _cache      = copy.deepcopy(incidents)
+        return SourceSnapshot(incidents)
 
     except ScraperError:
         raise

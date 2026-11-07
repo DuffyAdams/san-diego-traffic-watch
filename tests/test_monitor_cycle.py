@@ -58,6 +58,18 @@ class MonitorCycleTests(unittest.TestCase):
         with sqlite_connection(self.path) as conn:
             self.assertEqual(conn.execute("SELECT description FROM incidents WHERE incident_no='CHP-1'").fetchone()[0], 'Existing description')
 
+    def test_sdso_cache_hit_is_not_a_fresh_observation(self):
+        from backend.scrapers import sdso
+        cached = [{'No.': 'SDSO-1', 'Date': '2026-09-23', 'Source': 'SDSO', 'active': 1}]
+        with patch.object(sdso, '_cache', cached), patch.object(sdso, '_last_fetch', 100), \
+                patch.object(sdso.time, 'time', return_value=101), patch.object(sdso.requests, 'get') as get:
+            result = sdso.scrape_sdso_incidents()
+        get.assert_not_called()
+        self.assertFalse(result.fresh)
+        self.assertEqual(result, cached)
+        result[0]['Latitude'] = 32.7
+        self.assertNotIn('Latitude', cached[0])
+
     def test_processing_failure_preserves_source_active_records(self):
         with patch.object(monitor, 'process_and_save_incident', return_value=None):
             for _ in range(2):

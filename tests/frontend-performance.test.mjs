@@ -19,7 +19,7 @@ test("unchanged refreshes preserve the entire feed and post identities", () => {
 
 test("changed incidents preserve open comments, draft text, and pending likes", () => {
   const posts = [{ ...buildPostFromIncident(incident), showComments: true,
-    newComment: "My draft", liking: true, likes: 3, likedByUser: true }];
+    newComment: "My draft", likeStatus: "pending", likes: 3, likedByUser: true }];
   const result = reconcileIncidents(posts, [{ ...incident, description: "Lane reopened" }]);
   assert.equal(result.posts[0].description, "Lane reopened");
   assert.equal(result.posts[0].showComments, true);

@@ -26,12 +26,13 @@
   } from "./utils/helpers.js";
 
   // Import stores
-  import { addToast } from "./stores/appStore.js";
+  import { addToast, removeToast } from "./stores/appStore.js";
   import { compareText, t } from "./utils/i18n.js";
   import { getCachedEntry, setCachedEntry } from "./utils/cache.js";
   import { buildIncidentsUrl, buildStatsUrl } from "./utils/apiUrls.js";
   import { buildPostFromIncident, fuzzyMatch, reconcileIncidents } from "./utils/incidents.js";
   import { loadMapLibraries } from "./utils/mapRuntime.js";
+  import { lazyComponent } from "./utils/lazyComponent.js";
 
   /**
    * @typedef {Object} PostComment
@@ -80,11 +81,9 @@
    * @property {string} newComment
    * @property {boolean} showComments
    * @property {string} type
-   * @property {string} likeError
-   * @property {string} commentError
-   * @property {boolean} likeErrorAnimation
+   * @property {"idle" | "submitting" | "failed"} commentStatus
+   * @property {"idle" | "pending" | "failed"} likeStatus
    * @property {boolean} active
-   * @property {boolean} liking
    * @property {number | null} severity
    * @property {boolean} likedByUser
    */
@@ -137,17 +136,11 @@
   let posts = [];
   /** @type {{ post: Post, elements: HTMLElement[] } | null} */
   let shareRequest = null;
-  let loading = true;
-  let hasLoadedFeed = false;
-  let feedError = false;
   let animateFeedEntrance = true;
   let darkMode = true;
   let accessibilityMode = false;
   let currentUsername = "";
   let postsPerPage = 15;
-  let currentPage = 1;
-  let loadingMore = false;
-  let allPostsLoaded = false;
   /** @type {HTMLDivElement | null} */
   let scrollContainer = null;
   /** @type {string | null} */
@@ -176,19 +169,54 @@
   let miniMapSuspendScrollTop = 0;
   /** @type {Set<string>} */
   let seenCompositeKeys = new Set();
-  /** @type {typeof import("./components/map/MapTab.svelte").default | null} */
-  let MapTabComponent = null;
-  /** @type {Promise<typeof import("./components/map/MapTab.svelte").default> | null} */
-  let mapTabLoadPromise = null;
+  const mapTab = lazyComponent(() => import("./components/map/MapTab.svelte"));
+  const statsPanel = lazyComponent(() => import("./components/stats/StatsPanel.svelte"));
+  const postTable = lazyComponent(() => import("./components/feed/PostTable.svelte"));
   let mapResourcesPreloadPromise = null;
-  /** @type {typeof import("./components/stats/StatsPanel.svelte").default | null} */
-  let StatsPanelComponent = null;
-  /** @type {Promise<typeof import("./components/stats/StatsPanel.svelte").default> | null} */
-  let statsPanelLoadPromise = null;
-  /** @type {typeof import("./components/feed/PostTable.svelte").default | null} */
-  let PostTableComponent = null;
-  /** @type {Promise<typeof import("./components/feed/PostTable.svelte").default> | null} */
-  let postTableLoadPromise = null;
+
+  // ── Feed lifecycle ──────────────────────────────────────────────────────
+  // Two explicit state machines replace the old loading / hasLoadedFeed /
+  // feedError / loadingMore / allPostsLoaded / currentPage flags, whose
+  // combinations allowed states the UI could not render correctly.
+  //
+  // feedStatus: the request that replaces the whole feed (first load,
+  // source or filter change, retry).
+  //
+  //   idle ──request──▶ loading ──ok──▶ ready ──request──▶ refreshing ──ok──▶ ready
+  //                        └──────fail──────▶ failed ◀──fail── refreshing
+  //                                    failed ──request──▶ retrying ──ok──▶ ready
+  //
+  // Cancelling (opening the map) returns to the state the request started in.
+  //
+  // pageStatus: appending the next cursor page. It changes only while the feed is ready.
+  //
+  //   idle ──loadMore──▶ loading ──ok──▶ idle | end
+  //                         └──fail──▶ failed ──explicit retry──▶ loading
+  //
+  // A failed page does not retry on every scroll event; the user taps to retry.
+  /** @typedef {"idle" | "loading" | "ready" | "refreshing" | "failed" | "retrying"} FeedStatus */
+  /** @typedef {"idle" | "loading" | "failed" | "end"} PageStatus */
+  /** @type {Record<FeedStatus, FeedStatus>} */
+  const FEED_ON_REQUEST = {
+    idle: "loading",
+    loading: "loading",
+    ready: "refreshing",
+    refreshing: "refreshing",
+    failed: "retrying",
+    retrying: "retrying",
+  };
+  /** @type {Partial<Record<FeedStatus, FeedStatus>>} */
+  const FEED_ON_CANCEL = { loading: "idle", refreshing: "ready", retrying: "failed" };
+
+  /** @type {FeedStatus} */
+  let feedStatus = "idle";
+  /** @type {PageStatus} */
+  let pageStatus = "idle";
+
+  /** @param {FeedStatus} status */
+  function isFeedBusy(status) {
+    return status === "loading" || status === "refreshing" || status === "retrying";
+  }
   const ACCESSIBILITY_MODE_STORAGE_KEY = "accessibilityMode";
 
   /** @type {Post[]} */
@@ -206,6 +234,11 @@
   let historicalCurrentHourAverage = null;
   let historicalHourSampleCount = 0;
   let statsReferenceTime = "";
+  // The stats on screen describe one period and source; the selected filter can
+  // run ahead of them while a request is in flight. Tracking the committed key
+  // keeps the chart from reshaping old buckets under a new period's labels.
+  let statsPeriod = "day";
+  let statsDataKey = "";
 
   // Data Source Management
   let activeSource = "CHP"; // 'CHP', 'SDPD', 'SDSO', 'SDFD', 'map'
@@ -218,33 +251,14 @@
     stopUpdateRequest();
     activeSource = source;
     if (source === "map") {
-      currentController?.abort();
-      currentRequestId++;
-      loading = false;
-      loadingMore = false;
+      cancelFeedRequest();
       stopStatsRequest();
-      void Promise.all([ensureMapTabLoaded(), preloadMapResources()]);
+      void mapTab.load();
+      void preloadMapResources();
       return;
     }
-    currentPage = 1;
-    // Reset other filters as they might not apply
-    // selectedTypes = new Set();
-    // selectedLocations = new Set();
     fetchIncidents();
     if (shouldFetchStats()) fetchIncidentStats();
-  }
-
-  async function ensureMapTabLoaded() {
-    if (MapTabComponent) return MapTabComponent;
-    if (!mapTabLoadPromise) {
-      mapTabLoadPromise = import("./components/map/MapTab.svelte").then(
-        (module) => {
-          MapTabComponent = module.default;
-          return MapTabComponent;
-        },
-      );
-    }
-    return mapTabLoadPromise;
   }
 
   function preloadMapResources() {
@@ -257,52 +271,57 @@
     return mapResourcesPreloadPromise;
   }
 
-  async function ensureStatsPanelLoaded() {
-    if (StatsPanelComponent) return StatsPanelComponent;
-    if (!statsPanelLoadPromise) {
-      statsPanelLoadPromise = import("./components/stats/StatsPanel.svelte").then(
-        (module) => {
-          StatsPanelComponent = module.default;
-          return StatsPanelComponent;
-        },
-      );
-    }
-    return statsPanelLoadPromise;
+  function loadStatsPanel() {
+    void statsPanel.load().then((component) => {
+      if (!component) addToast(t("toast.failedLoadIncidentStats"), "error");
+    });
   }
 
-  async function ensurePostTableLoaded() {
-    if (PostTableComponent) return PostTableComponent;
-    if (!postTableLoadPromise) {
-      postTableLoadPromise = import("./components/feed/PostTable.svelte").then(
-        (module) => {
-          PostTableComponent = module.default;
-          return PostTableComponent;
-        },
-      );
-    }
-    return postTableLoadPromise;
+  function loadPostTable() {
+    void postTable.load().then((component) => {
+      if (component) return;
+      // Fall back to cards rather than an empty feed.
+      condensedView = false;
+      addToast(t("toast.viewUnavailable"), "error");
+    });
   }
 
-  // Network status
-  let isOnline = true;
-  let isFirstCheck = true;
+  // ── Connectivity ────────────────────────────────────────────────────────
+  //   unknown ──▶ online ⇄ offline
+  // The offline toast stays until the connection returns, then is removed.
+  /** @type {"unknown" | "online" | "offline"} */
+  let connectivity = "unknown";
+  /** @type {number | null} */
+  let offlineToastId = null;
 
   function updateOnlineStatus() {
-    const previouslyOnline = isOnline;
-    isOnline = navigator.onLine;
-    if (!isOnline) {
-      if (!isFirstCheck) {
-        addToast(t("toast.offline"), "warning", 0);
+    const previous = connectivity;
+    const next = navigator.onLine ? "online" : "offline";
+    if (next === previous) return;
+    connectivity = next;
+
+    if (next === "offline") {
+      if (previous === "online" && offlineToastId === null) {
+        offlineToastId = addToast(t("toast.offline"), "warning", 0);
       }
-    } else {
-      if (!isFirstCheck && !previouslyOnline) {
-        addToast(t("toast.connectionRestored"), "success");
+      // Starting offline: show the retryable error instead of skeletons that never resolve.
+      if (previous === "unknown" && feedStatus === "idle") {
+        feedStatus = "failed";
+        pageStatus = "end";
       }
-      if (activeSource !== "map" && posts.length === 0) fetchIncidents();
-      else if (!isFirstCheck && !previouslyOnline) checkForUpdates();
-      if (shouldFetchStats()) fetchIncidentStats();
+      return;
     }
-    isFirstCheck = false;
+
+    if (offlineToastId !== null) {
+      removeToast(offlineToastId);
+      offlineToastId = null;
+    }
+    if (previous === "offline") addToast(t("toast.connectionRestored"), "success");
+    if (activeSource !== "map") {
+      if (feedStatus === "idle" || feedStatus === "failed") fetchIncidents();
+      else if (feedStatus === "ready" && previous === "offline") checkForUpdates();
+    }
+    if (shouldFetchStats()) fetchIncidentStats();
   }
 
   // Caching and cancellation
@@ -360,8 +379,10 @@
   let touchEndX = 0;
   let touchStartY = 0;
   let touchEndY = 0;
-  let swipeInProgress = false;
-  let swipeIndicator = false;
+  // idle ──touchstart──▶ tracking ⇄ swiping (horizontal intent shown)
+  //   tracking | swiping ──touchend / touchcancel / second finger──▶ idle
+  /** @type {"idle" | "tracking" | "swiping"} */
+  let swipePhase = "idle";
   let swipeDirection = "";
   let swipeThreshold = 80;
   let verticalThreshold = 50;
@@ -377,7 +398,7 @@
   function setCondensedView(nextView) {
     if (condensedView === nextView) return;
     condensedView = nextView;
-    if (nextView) void ensurePostTableLoaded();
+    if (nextView) loadPostTable();
     pauseAutoLoadUntilUserScroll();
     if (showEventCounters) {
       showEventCounters = false;
@@ -405,8 +426,8 @@
 
   function toggleEventCounters() {
     showEventCounters = !showEventCounters;
+    if (showEventCounters) loadStatsPanel();
     if (shouldFetchStats()) {
-      void ensureStatsPanelLoaded();
       fetchIncidentStats();
     } else {
       stopStatsRequest();
@@ -415,7 +436,6 @@
 
   function toggleActiveOnly() {
     showActiveOnly = !showActiveOnly;
-    currentPage = 1;
     fetchIncidents();
   }
 
@@ -439,7 +459,6 @@
       selectedTypes.add(type);
     }
     selectedTypes = new Set(selectedTypes); // Trigger reactivity
-    currentPage = 1;
     fetchIncidents();
   }
 
@@ -453,110 +472,105 @@
       selectedLocations.add(location);
     }
     selectedLocations = new Set(selectedLocations); // Trigger reactivity
-    currentPage = 1;
     fetchIncidents();
   }
 
   function resetTypeFilters() {
     selectedTypes = new Set();
-    currentPage = 1;
     fetchIncidents();
   }
 
   function resetLocationFilters() {
     selectedLocations = new Set();
-    currentPage = 1;
     fetchIncidents();
   }
 
-  async function fetchIncidents() {
+  /**
+   * Replace the feed, or append the next cursor page.
+   *
+   * @param {{ append?: boolean, silent?: boolean }} [options]
+   *   `silent` suppresses the error toast for background recovery attempts.
+   */
+  async function fetchIncidents({ append = false, silent = false } = {}) {
     stopUpdateRequest();
     const requestId = ++currentRequestId;
-    const replaceFeed = currentPage === 1;
-
-    if (currentController) {
-      currentController.abort();
-    }
+    currentController?.abort();
     const controller = new AbortController();
     currentController = controller;
     const signal = controller.signal;
 
-    try {
+    if (append) {
+      animateFeedEntrance = true;
+      pageStatus = "loading";
+    } else {
       // Keep the mounted feed and ticker until the replacement is ready.
       // Replaying height-based entrances on filter changes collapses the page.
-      animateFeedEntrance = !hasLoadedFeed || !replaceFeed;
-      if (replaceFeed) {
-        loading = true;
-        loadingMore = false;
-      } else {
-        loadingMore = true;
-      }
+      animateFeedEntrance = feedStatus === "idle" || feedStatus === "loading";
+      feedStatus = FEED_ON_REQUEST[feedStatus];
+      // The replacement supersedes any page request that was in flight.
+      if (pageStatus === "loading") pageStatus = "idle";
+    }
 
+    try {
       const url = buildIncidentsUrl({
         limit: postsPerPage,
-        cursor: currentPage > 1 ? lastCursor : null,
+        cursor: append ? lastCursor : null,
         types: selectedTypes,
         locations: selectedLocations,
         activeOnly: showActiveOnly,
         source: activeSource,
       });
 
-      const cacheKey = url;
-      const cachedData = getCachedEntry(apiCache, cacheKey, API_CACHE_TTL_MS);
-      if (cachedData) {
-        if (requestId === currentRequestId) processIncidents(cachedData, replaceFeed);
-        return;
+      /** @type {Incident[] | null} */
+      let incidents = getCachedEntry(apiCache, url, API_CACHE_TTL_MS);
+      if (!incidents) {
+        incidents = await retryWithBackoff(async () => {
+          const res = await fetch(url, { signal });
+          if (!res.ok) {
+            throw new Error(
+              `Failed to fetch incidents: ${res.status} ${res.statusText}`,
+            );
+          }
+          return await res.json();
+        }, 3, 1000);
+        if (requestId !== currentRequestId) return;
+        if (!Array.isArray(incidents)) throw new Error("Invalid incidents data: expected array");
+        setCachedEntry(apiCache, url, incidents, MAX_API_CACHE_ENTRIES);
       }
 
-      const fetchFn = async () => {
-        const res = await fetch(url, { signal });
-        if (!res.ok) {
-          throw new Error(
-            `Failed to fetch incidents: ${res.status} ${res.statusText}`,
-          );
-        }
-        return await res.json();
-      };
-
-      /** @type {Incident[]} */
-      const incidents = await retryWithBackoff(fetchFn, 3, 1000);
-
-      if (requestId !== currentRequestId) {
-        return;
-      }
-
-      if (!Array.isArray(incidents)) throw new Error("Invalid incidents data: expected array");
-      setCachedEntry(apiCache, cacheKey, incidents, MAX_API_CACHE_ENTRIES);
-      processIncidents(incidents, replaceFeed);
+      processIncidents(incidents, !append);
+      if (!append) feedStatus = "ready";
+      pageStatus = incidents.length < postsPerPage ? "end" : "idle";
     } catch (err) {
-      if (!signal.aborted && requestId === currentRequestId && (!(err instanceof Error) || err.name !== "AbortError")) {
-        console.error("Error fetching incidents:", err);
-        addToast(
-          t("toast.failedLoadIncidents"),
-          "error",
-        );
-        if (replaceFeed) {
-          // Do not leave the previous source's results under a new source label.
-          seenCompositeKeys.clear();
-          lastCursor = null;
-          allPostsLoaded = true;
-          hasLoadedFeed = true;
-          posts = [];
-          feedError = true;
-        } else {
-          // A failed page must be retried with the same cursor.
-          currentPage = Math.max(1, currentPage - 1);
-        }
+      if (signal.aborted || requestId !== currentRequestId) return;
+      if (err instanceof Error && err.name === "AbortError") return;
+      console.error("Error fetching incidents:", err);
+      if (!silent) addToast(t("toast.failedLoadIncidents"), "error");
+      if (append) {
+        // Keep the cursor so the retry asks for the same page.
+        pageStatus = "failed";
+      } else {
+        // Do not leave the previous source's results under a new source label.
+        seenCompositeKeys.clear();
+        lastCursor = null;
+        posts = [];
+        feedStatus = "failed";
+        pageStatus = "end";
       }
     } finally {
-      if (requestId === currentRequestId) {
-        loading = false;
-        loadingMore = false;
-      }
       if (currentController === controller) {
         currentController = null;
       }
     }
+  }
+
+  /** Abort the feed request in flight and return to the state it started from. */
+  function cancelFeedRequest() {
+    currentController?.abort();
+    currentController = null;
+    currentRequestId++;
+    feedStatus = FEED_ON_CANCEL[feedStatus] ?? feedStatus;
+    if (pageStatus === "loading") pageStatus = "idle";
   }
 
   /**
@@ -564,15 +578,8 @@
    * @param {boolean} replaceFeed
    */
   function processIncidents(incidents, replaceFeed) {
-    if (!Array.isArray(incidents)) {
-      console.error("Invalid incidents data: expected array");
-      addToast(t("toast.invalidIncidentData"), "error");
-      return;
-    }
-
     // Reset pagination only when the winning request commits its results.
     if (replaceFeed) {
-      feedError = false;
       seenCompositeKeys.clear();
       lastCursor = null;
     }
@@ -616,16 +623,19 @@
       const lastIncident = incidents[incidents.length - 1];
       lastCursor = `${lastIncident.timestamp}|${lastIncident.incident_no}`;
     }
-
-    allPostsLoaded = incidents.length < postsPerPage;
-    hasLoadedFeed = true;
   }
 
-  function loadMorePosts() {
-    if (activeSource === "map" || loading || loadingMore || allPostsLoaded) return;
-    loadingMore = true;
-    currentPage++;
-    fetchIncidents();
+  /**
+   * Append the next page. Automatic (scroll) loads stop after a failure;
+   * an explicit tap retries it.
+   *
+   * @param {{ retryFailed?: boolean }} [options]
+   */
+  function loadMorePosts({ retryFailed = false } = {}) {
+    if (activeSource === "map" || feedStatus !== "ready") return;
+    if (pageStatus === "idle" || (retryFailed && pageStatus === "failed")) {
+      fetchIncidents({ append: true });
+    }
   }
 
   const debouncedHandleScroll = debounce(() => {
@@ -648,15 +658,40 @@
       suspendFeedMiniMaps = false;
     }
 
-    if (scrollBottom < 600 && !loadingMore && !allPostsLoaded) {
-      loadMorePosts();
-    }
+    if (scrollBottom < 600) loadMorePosts();
   }, 100);
 
   function forceLoadMore() {
-    if (activeSource === "map" || loading || allPostsLoaded || loadingMore) return;
-    currentPage++;
-    fetchIncidents();
+    loadMorePosts({ retryFailed: true });
+  }
+
+  /**
+   * Commit one stats response as the displayed data.
+   *
+   * @param {IncidentStatsResponse} stats
+   * @param {string} period
+   * @param {string} key
+   */
+  function applyStats(stats, period, key) {
+    eventsToday = stats.eventsToday;
+    eventsLastHour = stats.eventsLastHour;
+    eventsActive = stats.eventsActive;
+    totalIncidents = stats.totalIncidents;
+    // Important: Create new array reference for caching to trigger Svelte reactivity
+    hourlyData = (stats.hourlyData || []).map(Number);
+    previousPeriodData = stats.previousPeriodData ??
+      (period === "day" ? stats.previousWeekHourlyData ?? null : null);
+    historicalCurrentHourAverage = stats.historicalCurrentHourAverage ?? null;
+    historicalHourSampleCount = stats.historicalHourSampleCount ?? 0;
+    statsReferenceTime = stats.generatedAt || "";
+    incidentsByType = Object.fromEntries(
+      Object.entries(stats.incidentsByType).sort(([, a], [, b]) => b - a),
+    );
+    topLocations = Object.fromEntries(
+      Object.entries(stats.topLocations).sort(([, a], [, b]) => b - a),
+    );
+    statsPeriod = period;
+    statsDataKey = key;
   }
 
   async function fetchIncidentStats() {
@@ -668,41 +703,14 @@
     const controller = new AbortController();
     statsController = controller;
     const signal = controller.signal;
+    const period = timeFilter;
 
     try {
-      const url = buildStatsUrl(timeFilter, activeSource);
+      const url = buildStatsUrl(period, activeSource);
 
-      const cacheKey = url;
-      const cachedStats = getCachedEntry(
-        statsCache,
-        cacheKey,
-        STATS_CACHE_TTL_MS,
-      );
+      const cachedStats = getCachedEntry(statsCache, url, STATS_CACHE_TTL_MS);
       if (cachedStats) {
-        if (requestId !== currentStatsRequestId) return;
-        eventsToday = cachedStats.eventsToday;
-        eventsLastHour = cachedStats.eventsLastHour;
-        eventsActive = cachedStats.eventsActive;
-        totalIncidents = cachedStats.totalIncidents;
-
-        incidentsByType = Object.fromEntries(
-          Object.entries(cachedStats.incidentsByType).sort(
-            ([, a], [, b]) => b - a,
-          ),
-        );
-        topLocations = Object.fromEntries(
-          Object.entries(cachedStats.topLocations).sort(
-            ([, a], [, b]) => b - a,
-          ),
-        );
-        // Important: Create new array reference for caching to trigger Svelte reactivity
-        hourlyData = (cachedStats.hourlyData || []).map(Number);
-        previousPeriodData = cachedStats.previousPeriodData ??
-          (timeFilter === "day" ? cachedStats.previousWeekHourlyData ?? null : null);
-        historicalCurrentHourAverage =
-          cachedStats.historicalCurrentHourAverage ?? null;
-        historicalHourSampleCount = cachedStats.historicalHourSampleCount ?? 0;
-        statsReferenceTime = cachedStats.generatedAt || "";
+        if (requestId === currentStatsRequestId) applyStats(cachedStats, period, url);
         return;
       }
 
@@ -723,25 +731,8 @@
         return;
       }
 
-      setCachedEntry(statsCache, cacheKey, stats, MAX_STATS_CACHE_ENTRIES);
-
-      eventsToday = stats.eventsToday;
-      eventsLastHour = stats.eventsLastHour;
-      eventsActive = stats.eventsActive;
-      totalIncidents = stats.totalIncidents;
-      hourlyData = (stats.hourlyData || []).map(Number);
-      previousPeriodData = stats.previousPeriodData ??
-        (timeFilter === "day" ? stats.previousWeekHourlyData ?? null : null);
-      historicalCurrentHourAverage = stats.historicalCurrentHourAverage ?? null;
-      historicalHourSampleCount = stats.historicalHourSampleCount ?? 0;
-      statsReferenceTime = stats.generatedAt || "";
-
-      incidentsByType = Object.fromEntries(
-        Object.entries(stats.incidentsByType).sort(([, a], [, b]) => b - a),
-      );
-      topLocations = Object.fromEntries(
-        Object.entries(stats.topLocations).sort(([, a], [, b]) => b - a),
-      );
+      setCachedEntry(statsCache, url, stats, MAX_STATS_CACHE_ENTRIES);
+      applyStats(stats, period, url);
     } catch (err) {
       if (!signal.aborted && requestId === currentStatsRequestId && (!(err instanceof Error) || err.name !== "AbortError")) {
         console.error("Error fetching incident stats:", err);
@@ -760,9 +751,9 @@
   async function likePost(postId) {
     stopUpdateRequest();
     const post = posts.find((p) => p.id === postId);
-    if (!post || post.liking) return;
-
-    posts = posts.map((p) => (p.id === postId ? { ...p, liking: true } : p));
+    // idle | failed ──click──▶ pending ──ok──▶ idle
+    //                             └──fail──▶ failed (count restored, button shakes)
+    if (!post || post.likeStatus === "pending") return;
 
     const originalLikes = post.likes;
     const wasLiked = Boolean(post.likedByUser);
@@ -774,8 +765,7 @@
             ...p,
             likes: nextLikes,
             likedByUser: !wasLiked,
-            likeError: "",
-            likeErrorAnimation: false,
+            likeStatus: "pending",
           }
         : p,
     );
@@ -799,8 +789,7 @@
               ...p,
               likes: data.likes,
               likedByUser: Boolean(data.liked_by_user),
-              likeError: "",
-              liking: false,
+              likeStatus: "idle",
             }
           : p,
       );
@@ -816,7 +805,7 @@
               ...p,
               likes: originalLikes,
               likedByUser: wasLiked,
-              liking: false,
+              likeStatus: "failed",
             }
           : p,
       );
@@ -842,7 +831,10 @@
     const commentText =
       commentContent !== null ? commentContent : post?.newComment;
 
-    if (!post || !commentText || commentText.trim() === "") return;
+    // idle | failed ──send──▶ submitting ──ok──▶ idle
+    //                             └──fail──▶ failed (draft text restored)
+    if (!post || post.commentStatus === "submitting") return;
+    if (!commentText || commentText.trim() === "") return;
 
     const userComments = post.comments.filter(
       (c) => c.username === currentUsername,
@@ -859,7 +851,6 @@
     };
 
     const originalComments = [...post.comments];
-    const originalNewComment = post.newComment;
 
     const optimisticComment = { ...newCommentObj, id: `temp-${Date.now()}` };
     posts = posts.map((p) =>
@@ -868,7 +859,7 @@
             ...p,
             comments: [...p.comments, optimisticComment],
             newComment: "",
-            commentError: "",
+            commentStatus: "submitting",
           }
         : p,
     );
@@ -891,7 +882,7 @@
       clearIncidentCaches();
       posts = posts.map((p) =>
         p.id === postId
-          ? { ...p, comments: data.comments, newComment: "", commentError: "" }
+          ? { ...p, comments: data.comments, newComment: "", commentStatus: "idle" }
           : p,
       );
       addToast(t("toast.commentAdded"), "success");
@@ -903,8 +894,9 @@
           ? {
               ...p,
               comments: originalComments,
-              newComment: originalNewComment,
-              commentError: "Failed to submit comment",
+              // The overlay cleared its input on send; give the draft back.
+              newComment: commentText,
+              commentStatus: "failed",
             }
           : p,
       );
@@ -933,20 +925,27 @@
    * @param {TouchEvent} e
    */
   function handleTouchStart(e) {
-    if (activeSource === "map") return;
+    // A second finger means pinch or scroll, not a view swipe.
+    if (activeSource === "map" || e.touches.length !== 1) {
+      cancelSwipe();
+      return;
+    }
     touchStartX = e.touches[0].clientX;
     touchStartY = e.touches[0].clientY;
     touchEndX = touchStartX;
     touchEndY = touchStartY;
-    swipeInProgress = true;
+    swipePhase = "tracking";
   }
 
   /**
    * @param {TouchEvent} e
    */
   function handleTouchMove(e) {
-    if (activeSource === "map") return;
-    if (!swipeInProgress) return;
+    if (swipePhase === "idle") return;
+    if (activeSource === "map" || e.touches.length !== 1) {
+      cancelSwipe();
+      return;
+    }
 
     touchEndX = e.touches[0].clientX;
     touchEndY = e.touches[0].clientY;
@@ -956,43 +955,40 @@
 
     if (Math.abs(diffX) > 20 && Math.abs(diffY) < verticalThreshold) {
       const nextDirection = diffX > 0 ? "left" : "right";
-      if (!swipeIndicator) swipeIndicator = true;
       if (swipeDirection !== nextDirection) swipeDirection = nextDirection;
+      swipePhase = "swiping";
     } else {
-      if (swipeIndicator) swipeIndicator = false;
+      swipePhase = "tracking";
     }
   }
 
-  /**
-   * @param {TouchEvent} e
-   */
-  function handleTouchEnd(e) {
-    if (activeSource === "map") return;
-    if (!swipeInProgress) return;
+  function handleTouchEnd() {
+    if (swipePhase === "idle") return;
+    if (activeSource === "map") {
+      cancelSwipe();
+      return;
+    }
 
     const diffX = touchStartX - touchEndX;
     const diffY = Math.abs(touchStartY - touchEndY);
 
     if (Math.abs(diffX) > swipeThreshold && diffY < verticalThreshold) {
-      if (diffX > 0) {
-        setCondensedView(true);
-        if (navigator.vibrate) navigator.vibrate(50);
-      } else {
-        setCondensedView(false);
-        if (navigator.vibrate) navigator.vibrate(50);
-      }
+      setCondensedView(diffX > 0);
+      if (navigator.vibrate) navigator.vibrate(50);
     }
 
-    swipeInProgress = false;
-    swipeIndicator = false;
+    swipePhase = "idle";
+  }
+
+  // The browser took over the touch (scroll, system gesture): drop the swipe
+  // so its indicator cannot stay on screen.
+  function cancelSwipe() {
+    swipePhase = "idle";
   }
 
   function toggleView() {
     setCondensedView(!condensedView);
   }
-
-  $: if (showEventCounters && !StatsPanelComponent) void ensureStatsPanelLoaded();
-  $: if (condensedView && !PostTableComponent) void ensurePostTableLoaded();
 
   // Event handlers for components
   /**
@@ -1090,13 +1086,19 @@
       scrollContainer.addEventListener("touchend", handleTouchEnd, {
         passive: true,
       });
+      scrollContainer.addEventListener("touchcancel", cancelSwipe, {
+        passive: true,
+      });
     }
 
     const refresh = () => {
-      if (isOnline && !loading && !loadingMore && activeSource !== "map") {
-        checkForUpdates();
-        if (shouldFetchStats()) fetchIncidentStats();
-      }
+      if (connectivity === "offline" || activeSource === "map") return;
+      if (isFeedBusy(feedStatus) || pageStatus === "loading") return;
+      // A failed feed recovers on its own once the API is reachable again; the
+      // error panel already explains the failure, so retries stay quiet.
+      if (feedStatus === "failed") fetchIncidents({ silent: true });
+      else if (feedStatus === "ready") checkForUpdates();
+      if (shouldFetchStats()) fetchIncidentStats();
     };
     let updateInterval;
     const unsubscribeVisibility = pageVisible.subscribe((visible) => {
@@ -1127,6 +1129,7 @@
         scrollContainer.removeEventListener("touchstart", handleTouchStart);
         scrollContainer.removeEventListener("touchmove", handleTouchMove);
         scrollContainer.removeEventListener("touchend", handleTouchEnd);
+        scrollContainer.removeEventListener("touchcancel", cancelSwipe);
       }
     };
   });
@@ -1169,7 +1172,9 @@
   }
 
   async function checkForUpdates() {
-    if (updateController || document.hidden || !isOnline || activeSource === "map") return;
+    // Reconciling only makes sense against a feed that is on screen: in the
+    // failed state it would fill `posts` behind the error panel.
+    if (updateController || document.hidden || connectivity === "offline" || activeSource === "map" || feedStatus !== "ready") return;
     const controller = new AbortController();
     updateController = controller;
     const requestId = currentRequestId;
@@ -1246,14 +1251,16 @@
         inert={!showEventCounters}
       >
         <div class="stats-panel-content">
-          {#if StatsPanelComponent}
+          {#if $statsPanel.component}
             <svelte:component
-              this={StatsPanelComponent}
+              this={$statsPanel.component}
               {eventsToday}
               {eventsLastHour}
               {eventsActive}
               {totalIncidents}
               {timeFilter}
+              dataPeriod={statsPeriod}
+              pending={statsDataKey !== buildStatsUrl(timeFilter, activeSource)}
               {hourlyData}
               {previousPeriodData}
               {historicalCurrentHourAverage}
@@ -1295,7 +1302,7 @@
       <div class="toolbar-view-toggle">
         <ViewToggle
           {condensedView}
-          {swipeIndicator}
+          swipeIndicator={swipePhase === "swiping"}
           {swipeDirection}
           on:toggle={toggleView}
         />
@@ -1303,31 +1310,39 @@
     {/if}
   </div>
 
-  {#if activeSource === "map" && !MapTabComponent}
-    <div class="map-loading">{t("state.loadingMap")}</div>
+  {#if activeSource === "map" && !$mapTab.component}
+    {#if $mapTab.status === "failed"}
+      <div class="empty-state" role="alert">
+        <div class="empty-icon"><WifiOff size={25} /></div>
+        <p>{t("state.mapLoadFailed")}</p>
+        <button class="empty-action" type="button" on:click={() => location.reload()}>Reload page</button>
+      </div>
+    {:else}
+      <div class="map-loading" role="status">{t("state.loadingMap")}</div>
+    {/if}
   {/if}
 
   <!-- Load the map tab lazily, then keep it mounted after the first open -->
-  {#if MapTabComponent}
+  {#if $mapTab.component}
     <div style={activeSource === "map" ? "" : "display:none"}>
-      <svelte:component this={MapTabComponent} isVisible={activeSource === "map"} {darkMode} />
+      <svelte:component this={$mapTab.component} isVisible={activeSource === "map"} {darkMode} />
     </div>
   {/if}
 
   {#if activeSource !== "map"}
-    <section class="feed-region" aria-label="Incidents" aria-busy={loading} inert={loading && posts.length > 0}>
-      {#if loading && !hasLoadedFeed}
+    <section class="feed-region" aria-label="Incidents" aria-busy={isFeedBusy(feedStatus)} inert={isFeedBusy(feedStatus) && posts.length > 0}>
+      {#if feedStatus === "idle" || feedStatus === "loading"}
         <div class="loading-container" in:fade={{ duration: 150 }}>
           {#each Array(6) as _}
             <SkeletonCard />
           {/each}
         </div>
-      {:else if feedError}
+      {:else if feedStatus === "failed" || feedStatus === "retrying"}
         <div class="empty-state" role="alert" in:fade={{ duration: 150 }}>
           <div class="empty-icon"><WifiOff size={25} /></div>
           <p>{t("state.loadIncidentsUnavailable")}</p>
           <p>Check your connection and try again.</p>
-          <button class="empty-action" type="button" disabled={loading} on:click={fetchIncidents}>{loading ? "Trying again…" : "Try again"}</button>
+          <button class="empty-action" type="button" disabled={feedStatus === "retrying"} on:click={() => fetchIncidents()}>{feedStatus === "retrying" ? "Trying again…" : "Try again"}</button>
         </div>
       {:else if posts.length === 0}
         <div class="empty-state" in:fade={{ duration: 150 }}>
@@ -1343,9 +1358,9 @@
           <button class="empty-action" type="button" on:click={() => (searchQuery = "")}>Show all incidents</button>
         </div>
       {:else if condensedView}
-        {#if PostTableComponent}
+        {#if $postTable.component}
           <svelte:component
-            this={PostTableComponent}
+            this={$postTable.component}
             posts={displayPosts}
             {animateFeedEntrance}
             {searchQuery}
@@ -1384,21 +1399,27 @@
 
     </section>
 
-    {#if !allPostsLoaded && posts.length > 0 && posts.length >= postsPerPage}
+    {#if pageStatus !== "end" && posts.length >= postsPerPage}
       <div
         class="scroll-indicator"
+        class:failed={pageStatus === "failed"}
         in:fade={{ duration: 150 }}
         on:click={forceLoadMore}
         role="button"
         tabindex="0"
+        aria-busy={pageStatus === "loading"}
         on:keydown={handleLoadMoreKeydown}
       >
-        <div class="scroll-dots">
-          <span class="dot"></span>
-          <span class="dot"></span>
-          <span class="dot"></span>
-        </div>
-        <p>{t("state.moreIncidentsAvailable")}</p>
+        {#if pageStatus === "failed"}
+          <p>{t("state.loadMoreFailed")}</p>
+        {:else}
+          <div class="scroll-dots">
+            <span class="dot"></span>
+            <span class="dot"></span>
+            <span class="dot"></span>
+          </div>
+          <p>{t("state.moreIncidentsAvailable")}</p>
+        {/if}
       </div>
     {/if}
   {/if}
@@ -1576,6 +1597,11 @@
     border-radius: 999px;
     background: var(--bg-surface);
     box-shadow: var(--shadow-sm);
+  }
+
+  .scroll-indicator.failed {
+    color: var(--accent-secondary);
+    opacity: 1;
   }
 
   .scroll-indicator:hover {

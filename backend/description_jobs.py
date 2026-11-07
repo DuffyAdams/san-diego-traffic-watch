@@ -1,4 +1,19 @@
-"""One durable, leased description job per incident; updates supersede pending work."""
+"""One durable, leased description job per incident; updates supersede pending work.
+
+Job lifecycle (``description_jobs.status``)::
+
+    pending ──provider ok──────────────────────────▶ complete
+    pending ──transient error──▶ pending   (backoff, attempts + 1)
+    pending ──permanent error / attempts exhausted──▶ failed
+    any     ──source facts change──▶ pending (attempts reset) | complete (template)
+    any     ──source no longer uses AI──▶ source
+    any     ──hidden behind a parent incident──▶ related
+
+A lease (``lease_token`` / ``lease_until``) marks a pending job as claimed. It is
+deliberately not a status of its own: a crashed worker's job becomes claimable
+again when the lease expires. ``incidents.llm_pending_at`` mirrors "this incident's
+job is pending" and is cleared on every transition out of ``pending``.
+"""
 
 import json
 import random
@@ -207,11 +222,15 @@ def run_one(db_file, generate, now=None):
             delay = max(delay, float(response.headers.get("retry-after", 0))) if response is not None else delay
         except (ValueError, TypeError):
             pass
+        status = "failed" if permanent or exhausted else "pending"
         with sqlite_connection(db_file) as conn:
-            conn.execute("""UPDATE description_jobs SET attempts=?, due_at=?, last_error=?, status=?
+            updated = conn.execute("""UPDATE description_jobs SET attempts=?, due_at=?, last_error=?, status=?
                 WHERE incident_no=? AND date=? AND desired_hash=? AND lease_token=?""",
                 (attempts, (time.time() if now is None else now) + delay, safe_error_code(exc),
-                 "failed" if permanent or exhausted else "pending", *key, version, token))
+                 status, *key, version, token)).rowcount
+            if updated and status == "failed":
+                # A job that will not be retried is no longer pending AI work.
+                conn.execute("UPDATE incidents SET llm_pending_at=NULL WHERE incident_no=? AND date=?", key)
             conn.execute("UPDATE description_jobs SET lease_token=NULL, lease_until=NULL WHERE incident_no=? AND date=? AND lease_token=?", (*key, token))
     return True
 

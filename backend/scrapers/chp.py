@@ -21,7 +21,7 @@ from ..config import (
 )
 from ..config import ensure_pst, now_pst
 from ..logging_utils import safe_print
-from . import ScraperError
+from . import ScraperError, SourceSnapshot
 from ..incident_facts import narrative_lines
 
 # ── Pre-compiled patterns ──────────────────────────────────────────────────
@@ -178,11 +178,8 @@ def _process_row(idx, row, headers, viewstate):
     return merged
 
 
-class CHPSnapshot(list):
-    """Cached snapshots must not count as additional missing-source observations."""
-    def __init__(self, records, fresh=True):
-        super().__init__(records)
-        self.fresh = fresh
+# Kept as a name for existing imports; every scraper shares SourceSnapshot.
+CHPSnapshot = SourceSnapshot
 
 
 _session = requests.Session()

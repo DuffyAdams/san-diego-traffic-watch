@@ -45,11 +45,10 @@ export function buildPostFromIncident(incident, existingPost = {}) {
     newComment: existingPost.newComment ?? "",
     showComments: existingPost.showComments ?? false,
     type: incident.type || t("fallback.trafficIncident"),
-    likeError: existingPost.likeError ?? "",
-    commentError: existingPost.commentError ?? "",
-    likeErrorAnimation: existingPost.likeErrorAnimation ?? false,
+    // Local request states survive background refreshes.
+    commentStatus: existingPost.commentStatus ?? "idle",
+    likeStatus: existingPost.likeStatus ?? "idle",
     active: Boolean(incident.active),
-    liking: existingPost.liking ?? false,
     severity: incident.severity ?? null,
     likedByUser:
       typeof incident.liked_by_user === "boolean"
@@ -72,7 +71,7 @@ export function reconcileIncidents(posts, incidents) {
     const previous = index === undefined ? undefined : merged[index];
     const next = buildPostFromIncident(incident, previous);
     // An older poll must not undo an optimistic like while its write is pending.
-    if (previous?.liking) {
+    if (previous?.likeStatus === "pending") {
       next.likes = previous.likes;
       next.likedByUser = previous.likedByUser;
     }

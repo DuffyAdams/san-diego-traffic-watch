@@ -9,7 +9,8 @@
 
     export let comments = [];
     export let newComment = "";
-    export let commentError = "";
+    /** @type {"idle" | "submitting" | "failed"} */
+    export let status = "idle";
     export let onClose = () => {};
     export let onSubmit = () => {};
 
@@ -18,7 +19,7 @@
     }
 
     function handleSubmit() {
-        if (!newComment.trim()) return;
+        if (status === "submitting" || !newComment.trim()) return;
         onSubmit(newComment.trim());
         newComment = "";
     }
@@ -43,8 +44,8 @@
         {t("comments.title", { count: comments.length })}
     </h3>
 
-    {#if commentError}
-        <p class="error-message">{commentError}</p>
+    {#if status === "failed"}
+        <p class="error-message" role="alert">{t("comments.submitFailed")}</p>
     {/if}
 
     <div class="comments-container">
@@ -85,7 +86,7 @@
             maxlength="150"
             on:keypress={handleKeyPress}
         />
-        <button type="button" on:click={handleSubmit}>
+        <button type="button" on:click={handleSubmit} disabled={status === "submitting"}>
             <Send size={14} />
             {t("actions.send")}
         </button>
@@ -289,9 +290,14 @@
         outline: none;
     }
 
-    .add-comment button:hover {
+    .add-comment button:hover:not(:disabled) {
         background: var(--primary-light);
         transform: translateY(-1px);
+    }
+
+    .add-comment button:disabled {
+        opacity: 0.65;
+        cursor: wait;
     }
 
     .error-message {

@@ -217,7 +217,8 @@
                             <button
                                 class="action-button like-button"
                                 class:liked={post.likedByUser}
-                                class:like-error={post.likeErrorAnimation}
+                                class:like-error={post.likeStatus === "failed"}
+                                aria-busy={post.likeStatus === "pending"}
                                 on:click={(e) => handleLike(e, post.id)}
                                 type="button"
                                 aria-label={`${t("actions.like")} (${post.likes})`}
@@ -271,7 +272,7 @@
                     <CommentOverlay
                         comments={post.comments}
                         newComment={post.newComment}
-                        commentError={post.commentError}
+                        status={post.commentStatus}
                         onClose={() => handleCommentClose(post.id)}
                         onSubmit={(comment) =>
                             handleCommentSubmit(post.id, comment)}

@@ -11,9 +11,14 @@
     let dialog;
     let file;
     let previewUrl = "";
-    let loading = true;
-    let sharing = false;
-    let error = "";
+    // Two independent machines, each with its own message, so a failed share
+    // attempt cannot hide the image failure (or the reverse):
+    //   image: preparing ──▶ ready | failed
+    //   share: idle ──click──▶ sharing ──▶ (dialog closes) | idle (user cancelled) | failed
+    /** @type {"preparing" | "ready" | "failed"} */
+    let imageStatus = "preparing";
+    /** @type {"idle" | "sharing" | "failed"} */
+    let shareStatus = "idle";
     const url = window.location.origin;
     $: text = t("share.incidentSummary", {
         description: post.description,
@@ -28,10 +33,9 @@
             if (disposed) return;
             file = image;
             previewUrl = URL.createObjectURL(file);
+            imageStatus = "ready";
         }).catch(() => {
-            if (!disposed) error = t("share.imageFailed");
-        }).finally(() => {
-            if (!disposed) loading = false;
+            if (!disposed) imageStatus = "failed";
         });
         return () => {
             disposed = true;
@@ -42,9 +46,8 @@
     });
 
     async function share() {
-        if (sharing) return;
-        sharing = true;
-        error = "";
+        if (shareStatus === "sharing") return;
+        shareStatus = "sharing";
         try {
             if (navigator.share) {
                 await navigator.share({ title: t("app.name"), text, url });
@@ -52,11 +55,11 @@
                 const twitterUrl = `https://twitter.com/intent/tweet?text=${encodeURIComponent(text)}&url=${encodeURIComponent(url)}`;
                 window.open(twitterUrl, "_blank", "noopener,noreferrer");
             }
+            shareStatus = "idle";
             onClose();
         } catch (cause) {
-            if (cause.name !== "AbortError") error = t("share.shareFailed");
-        } finally {
-            sharing = false;
+            // Dismissing the native share sheet is a cancel, not a failure.
+            shareStatus = cause?.name === "AbortError" ? "idle" : "failed";
         }
     }
 
@@ -67,15 +70,17 @@
         <h2 id="share-title">{t("share.title")}</h2>
         <button class="close-button" on:click={onClose} aria-label={t("share.close")} type="button"><X size={20} /></button>
     </div>
-    {#if loading}
+    {#if imageStatus === "preparing"}
         <p role="status">{t("share.preparing")}</p>
-    {:else if previewUrl}
+    {:else if imageStatus === "ready"}
         <img class="share-preview" src={previewUrl} alt={t("share.previewAlt", { location: post.location })} />
+    {:else}
+        <p role="alert">{t("share.imageFailed")}</p>
     {/if}
-    {#if error}<p role="alert">{error}</p>{/if}
+    {#if shareStatus === "failed"}<p role="alert">{t("share.shareFailed")}</p>{/if}
     <div class="share-actions">
-        {#if previewUrl}<a href={previewUrl} download={file.name}>{t("share.download")}</a>{/if}
-        <button class="primary" on:click={share} disabled={sharing} type="button">{t("actions.share")}</button>
+        {#if imageStatus === "ready"}<a href={previewUrl} download={file.name}>{t("share.download")}</a>{/if}
+        <button class="primary" on:click={share} disabled={shareStatus === "sharing"} type="button">{t("actions.share")}</button>
     </div>
 </dialog>
 

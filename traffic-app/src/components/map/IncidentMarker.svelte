@@ -12,28 +12,24 @@
     let markerEl;
     let showBelow = false;
 
+    // The card is one derived state instead of a condition repeated per use:
+    //   hidden ──hover while nothing is pinned──▶ preview ──leave──▶ hidden
+    //   any ──click──▶ pinned ──click / close / map click──▶ hidden
+    // Hovering other markers never previews over a pinned card.
+    /** @type {"hidden" | "preview" | "pinned"} */
+    $: cardMode = isClicked ? "pinned" : isHovered && !$activeMarkerId ? "preview" : "hidden";
+
     function onEnter() {
         isHovered = true;
 
         if (markerEl) {
-            const rect = markerEl.getBoundingClientRect();
             // Estimate max height of hover card + buffer
-            if (rect.top < 320) {
-                showBelow = true;
-            } else {
-                showBelow = false;
-            }
+            showBelow = markerEl.getBoundingClientRect().top < 320;
         }
-
-        // Walk up to the MapLibre marker wrapper and raise it above all others
-        const mlMarker = markerEl?.closest(".maplibregl-marker");
-        if (mlMarker && !$activeMarkerId) mlMarker.style.zIndex = "9999";
     }
 
     function onLeave() {
         isHovered = false;
-        const mlMarker = markerEl?.closest(".maplibregl-marker");
-        if (mlMarker && !isClicked) mlMarker.style.zIndex = "";
     }
 
     function toggleClick(e) {
@@ -54,15 +50,10 @@
         }
     }
 
-    // Reactively update z-index when state changes
-    $: {
-        if (markerEl) {
-            const mlMarker = markerEl.closest(".maplibregl-marker");
-            if (mlMarker) {
-                mlMarker.style.zIndex =
-                    (isHovered && !$activeMarkerId) || isClicked ? "9999" : "";
-            }
-        }
+    // Raise the MapLibre marker wrapper above the others while its card shows.
+    $: if (markerEl) {
+        const mlMarker = markerEl.closest(".maplibregl-marker");
+        if (mlMarker) mlMarker.style.zIndex = cardMode === "hidden" ? "" : "9999";
     }
 
     // Color based on source and active status
@@ -92,7 +83,7 @@
                 : 0.75;
 
     $: markerOpacity =
-        (isHovered && !$activeMarkerId) || isClicked
+        cardMode !== "hidden"
             ? 1
             : incident.active
               ? activeOpacity
@@ -145,7 +136,7 @@
     </button>
 
     <!-- Hover Preview Card -->
-    {#if (isHovered && !$activeMarkerId) || isClicked}
+    {#if cardMode !== "hidden"}
         <div
             class="hover-card"
             class:show-below={showBelow}

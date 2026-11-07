@@ -7,77 +7,62 @@
     export let className = "";
     export let priority = false;
 
-    let img;
-    let isLoaded = false;
-    let isInView = false;
-    let hasError = false;
-
-    // Create intersection observer for lazy loading
+    // deferred ──near viewport (or priority)──▶ loading ──▶ loaded | failed
+    // A new `src` restarts at loading, so a previous result never sticks.
+    /** @type {"deferred" | "loading" | "loaded" | "failed"} */
+    let status = priority ? "loading" : "deferred";
+    let placeholder;
     let observer;
+    let currentSrc = src;
+
+    $: if (src !== currentSrc) {
+        currentSrc = src;
+        if (status !== "deferred") status = "loading";
+    }
 
     onMount(() => {
-        if (priority) {
-            // Priority images load immediately
-            isInView = true;
-        } else {
-            // Non-priority images use intersection observer
-            observer = new IntersectionObserver(
-                (entries) => {
-                    entries.forEach((entry) => {
-                        if (entry.isIntersecting) {
-                            isInView = true;
-                            observer.unobserve(entry.target);
-                        }
-                    });
-                },
-                {
-                    rootMargin: "50px", // Start loading 50px before element enters viewport
-                    threshold: 0.1,
-                }
-            );
-
-            if (img) {
-                observer.observe(img);
+        if (status !== "deferred" || !placeholder) return;
+        observer = new IntersectionObserver(
+            (entries) => {
+                if (!entries.some((entry) => entry.isIntersecting)) return;
+                status = "loading";
+                observer.disconnect();
+                observer = null;
+            },
+            {
+                rootMargin: "50px", // Start loading 50px before element enters viewport
+                threshold: 0.1,
             }
-        }
+        );
+        observer.observe(placeholder);
 
-        return () => {
-            if (observer && img) {
-                observer.unobserve(img);
-            }
-        };
+        return () => observer?.disconnect();
     });
-
-    function handleLoad() {
-        isLoaded = true;
-    }
-
-    function handleError() {
-        hasError = true;
-    }
 </script>
 
-{#if isInView}
-    <div class="image-shell {className}" class:loaded={isLoaded}>
+{#if status === "deferred"}
+    <!-- Placeholder while not in view -->
+    <div
+        bind:this={placeholder}
+        class="image-placeholder {className}"
+    ></div>
+{:else if status === "failed"}
+    <!-- A failed map image falls back to the placeholder, not a broken-image icon. -->
+    <div class="image-placeholder {className}" role="img" aria-label={alt}></div>
+{:else}
+    <div class="image-shell {className}" class:loaded={status === "loaded"}>
         <img
-            bind:this={img}
             {src}
             {alt}
             class="lazy-image"
-            class:loaded={isLoaded}
-            on:load={handleLoad}
-            on:error={handleError}
+            class:loaded={status === "loaded"}
+            on:load={() => (status = "loaded")}
+            on:error={() => (status = "failed")}
         />
-        {#if !isLoaded && !hasError}
+        {#if status === "loading"}
             <div class="image-loading-overlay"></div>
         {/if}
     </div>
-{:else}
-    <!-- Placeholder while not in view -->
-    <div
-        bind:this={img}
-        class="image-placeholder {className}"
-    ></div>
 {/if}
 
 <style>
