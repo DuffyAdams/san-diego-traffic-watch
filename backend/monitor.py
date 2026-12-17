@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import requests
 
+from .api_support import incident_revision
 from .config import (
     DB_FILE,
     HEALTHCHECK_URL,
@@ -294,18 +295,24 @@ def _mark_inactive(active_ids_by_source):
     """Absence changes listing status, never invents a resolution or calls AI."""
     if not active_ids_by_source:
         return
+    delisted = False
     with db_lock:
         with sqlite_connection(DB_FILE) as conn:
             for source, active_ids in active_ids_by_source.items():
-                rows = conn.execute("SELECT incident_no, date FROM incidents WHERE source=? AND active=1", (source,)).fetchall()
-                for incident_no, date in rows:
+                rows = conn.execute("SELECT incident_no, date, missing_polls FROM incidents WHERE source=? AND active=1", (source,)).fetchall()
+                for incident_no, date, missing_polls in rows:
                     if incident_no in active_ids:
+                        if not missing_polls:
+                            continue  # Still listed; nothing to reset.
                         conn.execute("UPDATE incidents SET missing_polls=0 WHERE incident_no=? AND date=?", (incident_no, date))
                         continue
                     threshold = CHP_MISSING_POLLS if source == "CHP" else 1
                     conn.execute("""UPDATE incidents SET missing_polls=missing_polls+1,
                         active=CASE WHEN missing_polls+1 >= ? THEN 0 ELSE active END
                         WHERE incident_no=? AND date=?""", (threshold, incident_no, date))
+                    delisted = delisted or missing_polls + 1 >= threshold
+    if delisted:
+        incident_revision.bump()
 
 
 def _ping_healthcheck(success=True):

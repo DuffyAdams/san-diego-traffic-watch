@@ -7,6 +7,7 @@ import json
 import re
 import sqlite3
 
+from .api_support import incident_revision
 from .config import DB_FILE, db_lock, pst_date_str, pst_timestamp_str
 from .logging_utils import safe_print
 from .llm import generate_description
@@ -214,6 +215,16 @@ def _normalise_types(cur):
 # Read
 # ---------------------------------------------------------------------------
 
+# Everything the API exposes. Queue state, source identities and the raw details
+# string (already sent parsed as ``Details``) stay on the server.
+PUBLIC_FIELDS = (
+    "incident_no", "date", "timestamp", "city", "neighborhood", "location",
+    "location_desc", "type", "description", "description_origin", "latitude",
+    "longitude", "geocode_precision", "map_filename", "likes", "active", "source",
+    "severity", "comments", "Details", "liked_by_user",
+)
+
+
 def read_incidents(
     limit=20,
     incident_types=None,
@@ -268,7 +279,7 @@ def read_incidents(
             _attach_comments(cur, incidents)
             _attach_user_like_state(cur, incidents, device_uuid)
 
-        return incidents
+        return [{field: inc.get(field) for field in PUBLIC_FIELDS} for inc in incidents]
 
 
 def _in(conditions, params, column, values):
@@ -541,6 +552,7 @@ def save_or_update_incident(
                     cur.execute(query, tuple(params))
                     _sync_source_and_job(conn, str(incident_no), date, data)
                     conn.commit()
+                    incident_revision.bump()
                     safe_print(f"Incident {incident_no} updated.")
                     return "updated" if return_status else True
                 else:
@@ -585,6 +597,7 @@ def save_or_update_incident(
                      int(details_unavailable), data.get("RelatedIncidentID"), str(incident_no), date))
                 _sync_source_and_job(conn, str(incident_no), date, data)
                 conn.commit()
+                incident_revision.bump()
                 safe_print(f"Incident {incident_no} inserted.")
                 return "inserted" if return_status else True
 

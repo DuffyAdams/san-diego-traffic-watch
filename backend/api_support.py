@@ -24,6 +24,29 @@ def parse_rate_limit(limit_spec):
     return max_requests, window_seconds
 
 
+class Revision:
+    """Counts committed changes to public incident data.
+
+    Cached feeds are keyed by this number, so a change is visible on the next
+    request while an unchanged feed keeps being served from memory.
+    """
+
+    def __init__(self):
+        self._value = 0
+        self._lock = Lock()
+
+    @property
+    def value(self):
+        return self._value
+
+    def bump(self):
+        with self._lock:
+            self._value += 1
+
+
+incident_revision = Revision()
+
+
 class BoundedTTLCache:
     """A small least-recently-used cache with per-entry expiration."""
 

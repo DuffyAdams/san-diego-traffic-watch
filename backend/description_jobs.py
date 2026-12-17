@@ -21,6 +21,7 @@ import sqlite3
 import time
 import uuid
 
+from .api_support import incident_revision
 from .config import (
     DESCRIPTION_DEBOUNCE_SECONDS, DESCRIPTION_MAX_WAIT_SECONDS,
     DESCRIPTION_ROUTINE_DEBOUNCE_SECONDS, DESCRIPTION_ROUTINE_MAX_WAIT_SECONDS,
@@ -94,10 +95,15 @@ def sync_job(conn, row, now=None):
         # Also retire legacy/retry jobs and invalidate any older worker's lease.
         conn.execute("""UPDATE description_jobs SET status='source',
             completed_hash=desired_hash, lease_token=NULL, lease_until=NULL, last_error=NULL
-            WHERE incident_no=? AND date=?""", key)
-        conn.execute("""UPDATE incidents SET description=?, severity=?,
-            description_origin='source', llm_pending_at=NULL WHERE incident_no=? AND date=?""",
-            (source_description(row), severity_for(incident_facts(row)), *key))
+            WHERE incident_no=? AND date=? AND status != 'source'""", key)
+        # Unchanged incidents arrive every cycle; IS NOT keeps them write-free.
+        wanted = source_description(row), severity_for(incident_facts(row))
+        changed = conn.execute("""UPDATE incidents SET description=?, severity=?,
+            description_origin='source', llm_pending_at=NULL WHERE incident_no=? AND date=?
+            AND (description IS NOT ? OR severity IS NOT ? OR description_origin IS NOT 'source'
+                 OR llm_pending_at IS NOT NULL)""", (*wanted, *key, *wanted)).rowcount
+        if changed:
+            incident_revision.bump()
         return
     old = conn.execute("SELECT * FROM description_jobs WHERE incident_no = ? AND date = ?", key).fetchone()
     old = dict(old) if old else None
@@ -211,6 +217,8 @@ def run_one(db_file, generate, now=None):
                 conn.execute("UPDATE description_jobs SET lease_token=NULL, lease_until=NULL WHERE incident_no=? AND date=? AND lease_token=?", (*key, token))
             if context.get("attempt_id"):
                 conn.execute("UPDATE llm_attempts SET outcome=? WHERE id=?", ("saved" if updated else "stale", context["attempt_id"]))
+        if updated:
+            incident_revision.bump()
     except Exception as exc:
         attempts = job["attempts"] + 1
         status_code = getattr(exc, "status_code", None)

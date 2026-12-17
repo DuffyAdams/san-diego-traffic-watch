@@ -20,7 +20,7 @@ from .config import (
     API_READ_RATE_LIMIT, API_WRITE_RATE_LIMIT, TRUST_PROXY_HEADERS,
     HTTP_TIMEOUT_SECONDS, env_number, now_pst, pst_timestamp_str,
 )
-from .api_support import BoundedTTLCache, KeyedLockPool, RateLimiter
+from .api_support import BoundedTTLCache, KeyedLockPool, RateLimiter, incident_revision
 from .db import read_incidents, with_user_like_state
 from .logging_utils import safe_print
 from .runtime_metrics import get_runtime_metrics, record_api_request
@@ -40,7 +40,8 @@ MAX_FILTER_VALUES = 25
 MAX_FILTER_LENGTH = 80
 MAX_COMMENT_LENGTH = 500
 MAX_USERNAME_LENGTH = 40
-READ_CACHE_TTL = 20
+# The revision in the key retires changed feeds at once; this only bounds memory.
+READ_CACHE_TTL = 60
 STATS_CACHE_TTL = 45
 STATIC_ASSET_MAX_AGE_SECONDS = env_number(
     "STATIC_ASSET_MAX_AGE_SECONDS", 60 * 60 * 24 * 30, int, minimum=0
@@ -361,7 +362,7 @@ def get_incidents():
     active_only = request.args.get("active_only", "false").lower() == "true"
     date_filter = _get_date_filter()
 
-    cache_key = _cache_key("incidents", INCIDENT_CACHE_ARGS)
+    cache_key = _cache_key("incidents", INCIDENT_CACHE_ARGS, incident_revision.value)
     incidents = _get_cached_response(cache_key)
     if incidents is None:
         incidents = read_incidents(
@@ -374,6 +375,10 @@ def get_incidents():
     incidents = with_user_like_state(incidents, device_uuid)
 
     response = jsonify(incidents)
+    # Clients poll this feed; an unchanged one costs a 304 instead of a full body.
+    response.headers["Cache-Control"] = "private, no-cache"
+    response.add_etag()
+    response.make_conditional(request)
     return _finalize_api_response(response, device_uuid, "incidents")
 
 
