@@ -50,6 +50,36 @@ class CHPParsingTests(unittest.TestCase):
         with self.assertRaises(ScraperError):
             chp.parse_chp_xml(FIXTURE.replace(b'Sep 23 2026 12:02PM', b'bad time'))
 
+    def test_one_bad_record_does_not_cost_the_rest_of_the_feed(self):
+        import xml.etree.ElementTree as ET
+
+        def feed(**attributes):
+            root = ET.fromstring(FIXTURE)
+            dispatch = root.find(".//Dispatch[@ID='BCCC']")
+            bad = copy.deepcopy(dispatch.find('Log'))
+            bad.set('ID', attributes.pop('ID', '260923BC0008'))
+            for tag, text in attributes.items():
+                bad.find(tag).text = text
+            dispatch.insert(0, bad)
+            return chp.parse_chp_xml(ET.tostring(root))
+
+        for name, change, ids, complete in (
+            ('unknown ID', {'ID': 'BC-ADMIN'}, ['260923BC0007'], True),
+            ('listed twice', {'ID': '260923BC0007'}, ['260923BC0007'], True),
+            ('unreadable time', {'LogTime': 'bad time'}, ['260923BC0007'], False),
+            ('no location yet', {'Location': '""'}, ['260923BC0008', '260923BC0007'], True),
+            ('media log', {'ID': 'MEDIA', 'Location': '"Media Log"'}, ['260923BC0007'], True),
+        ):
+            with self.subTest(name):
+                snapshot = feed(**change)
+                self.assertEqual([r['NativeID'] for r in snapshot], ids)
+                self.assertEqual(snapshot.complete, complete)
+
+    def test_incomplete_xml_stays_incomplete_for_the_monitor(self):
+        with patch.object(chp, '_cached', None), patch.object(chp, 'CHP_COLLECTOR', 'xml'), patch.object(
+                chp, 'scrape_chp_xml', return_value=chp.CHPSnapshot([], complete=False)):
+            self.assertFalse(chp.scrape_chp_incidents().complete)
+
     def test_missing_coords_do_not_reject_narrative(self):
         record = chp.parse_chp_xml(FIXTURE.replace(b'32712902:117118422', b'0:0'))[0]
         self.assertNotIn('Latitude', record)
@@ -168,9 +198,13 @@ class CHPIdentityTests(unittest.TestCase):
 
     def test_ambiguous_legacy_identity_does_not_overwrite_existing(self):
         with patch.object(db, 'DB_FILE', self.path):
-            db.save_or_update_incident({**self.record, 'NativeID': None, 'Location': 'Other road'}, generate_description_on_insert=False)
-        with self.assertRaises(ScraperError):
-            resolve_chp_identities([self.record], self.path)
+            db.save_or_update_incident({**self.record, 'NativeID': None, 'Location': 'Other road',
+                                        'Timestamp': '2026-09-23 03:00:00'}, generate_description_on_insert=False)
+        other = {**self.record, 'NativeID': '260923BC0008', 'No.': '0008'}
+        result = resolve_chp_identities([self.record, other], self.path)
+        # The mismatch gets its own identity and the rest of the feed still flows.
+        self.assertEqual([r['No.'] for r in result], ['260923BC0007', '260923BC0008'])
+        self.assertTrue(result.complete)
 
     def test_html_collision_uses_location_and_start_time_not_suffix_alone(self):
         mapped = resolve_chp_identities([self.record], self.path)[0]
@@ -190,7 +224,7 @@ class CHPIdentityTests(unittest.TestCase):
                  'Timestamp': '2026-09-23 15:33:00'}
         good = {**self.record, 'NativeID': None, 'No.': '9999'}
         result = resolve_chp_identities([wrong, good], self.path)
-        self.assertEqual([r['No.'] for r in result], ['9999'])
+        self.assertEqual([r['No.'] for r in result], ['260923BC9999'])
         self.assertFalse(result.complete)
 
     def test_html_fsp_never_reuses_regular_id_even_with_identical_facts(self):
@@ -199,8 +233,27 @@ class CHPIdentityTests(unittest.TestCase):
             db.save_or_update_incident(mapped, generate_description_on_insert=False)
         html = {**self.record, 'NativeID': None, 'Area': 'South FSP'}
         result = resolve_chp_identities([html], self.path)
-        self.assertEqual(result, [])
-        self.assertFalse(result.complete)
+        self.assertEqual([r['No.'] for r in result], ['260923BCFSP0007'])
+
+    def test_backup_records_become_the_same_incident_when_xml_returns(self):
+        html = [{**self.record, 'NativeID': None, 'Area': area, 'Location': 'I5 N / Old Text'}
+                for area in ('San Diego', 'South FSP')]
+        xml = [self.record, {**self.record, 'NativeID': '260923BCFSP0007'}]
+        with patch.object(db, 'DB_FILE', self.path):
+            for snapshot in (html, xml, html):
+                mapped = resolve_chp_identities(snapshot, self.path)
+                self.assertEqual([r['No.'] for r in mapped], ['260923BC0007', '260923BCFSP0007'])
+                for record in mapped:
+                    db.save_or_update_incident(record, generate_description_on_insert=False)
+        with sqlite_connection(self.path) as conn:
+            self.assertEqual([tuple(r) for r in conn.execute('SELECT incident_no, native_id FROM incidents ORDER BY 1')],
+                             [('260923BC0007', '260923BC0007'), ('260923BCFSP0007', '260923BCFSP0007')])
+
+    def test_short_number_row_is_reused_after_dispatch_refines_the_location(self):
+        with patch.object(db, 'DB_FILE', self.path):
+            db.save_or_update_incident({**self.record, 'NativeID': None, 'Location': 'Various'}, generate_description_on_insert=False)
+        fsp = {**self.record, 'NativeID': '260923BCFSP0007'}
+        self.assertEqual([r['No.'] for r in resolve_chp_identities([fsp, self.record], self.path)], ['260923BCFSP0007', '0007'])
 
     def test_genuinely_ambiguous_html_record_remains_quarantined(self):
         mapped = resolve_chp_identities([self.record], self.path)[0]

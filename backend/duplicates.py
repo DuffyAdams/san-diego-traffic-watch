@@ -23,9 +23,10 @@ from .sqlite_utils import sqlite_connection
 WINDOW_MINUTES = 90
 NOTE_WINDOW_MINUTES = 45
 EMPTY_WINDOW_MINUTES = 5
+SHERIFF_WINDOW_MINUTES = 2
 LIVE_LOOKBACK_HOURS = 24
 
-COLUMNS = ("rowid AS rowid, incident_no, date, timestamp, source, type, location, location_desc, "
+COLUMNS = ("rowid AS rowid, incident_no, date, timestamp, source, type, location, location_desc, neighborhood, "
            "native_id, active, related_incident, related_date, "
            "CASE WHEN source='CHP' THEN details END AS details")
 
@@ -48,7 +49,7 @@ def _place(value):
 class Record:
     """The facts of one stored row that decide whether it repeats another."""
 
-    __slots__ = ("rowid", "key", "parent", "source", "active", "type", "place", "cross",
+    __slots__ = ("rowid", "key", "parent", "source", "active", "type", "place", "cross", "community",
                  "native", "stamp", "time", "notes", "cited")
 
     def __init__(self, row):
@@ -60,7 +61,9 @@ class Record:
         self.type = row["type"] or ""
         self.place = _place(row["location"])
         self.cross = _place(row["location_desc"])
-        self.native = row["native_id"]
+        self.community = _place(row["neighborhood"])
+        # The backup feed's records carry the same identity as their public number.
+        self.native = row["native_id"] or (self.key[0] if _CITED.fullmatch(self.key[0]) else None)
         self.stamp = row["timestamp"] or ""
         try:
             self.time = datetime.fromisoformat(self.stamp[:19])
@@ -102,8 +105,22 @@ def same_event(a, b):
     if a.source in ("SDFD", "SDPD"):
         return _same_city_call(a, b)
     if a.source == "SDSO":
-        # The county numbers every call; only a repeated number is a repeat.
-        return "same id" if a.key[0] == b.key[0] else None
+        return _same_sheriff_call(a, b)
+    return None
+
+
+def _same_sheriff_call(a, b):
+    """The county numbers every caller, so one event often has several numbers.
+
+    Calls of one type from one block come in over ten times more often within
+    two minutes of each other than half an hour apart.
+    """
+    if a.key[0] == b.key[0]:
+        return "same id"
+    minutes = abs((a.time - b.time).total_seconds()) / 60
+    # Street names repeat across the county, so the community must match too.
+    if minutes <= SHERIFF_WINDOW_MINUTES and a.type and a.type == b.type and a.community == b.community:
+        return "repeat call"
     return None
 
 
@@ -153,6 +170,19 @@ def _same_chp_event(a, b):
     return None
 
 
+def _join_repeat_calls(rows, join):
+    """Measure from a group's first call, so a steady run never chains into one."""
+    first = {}
+    for record in rows:
+        group = record.type, record.community
+        anchor = first.get(group)
+        reason = same_event(anchor, record) if anchor else None
+        if reason:
+            join(anchor, record, reason)
+        elif not record.parent:
+            first[group] = record
+
+
 def _leader_rank(record, followed):
     """Lowest wins: the record that should represent the event."""
     if record.source in ("SDFD", "SDPD"):
@@ -194,8 +224,11 @@ def plan_links(records, reasons=None):
             else:
                 outside[record] = record.parent
     empty = defaultdict(list)
-    for rows in by_place.values():
+    for (source, _), rows in by_place.items():
         rows.sort(key=lambda r: (r.stamp, r.rowid))
+        if source == "SDSO":
+            _join_repeat_calls(rows, join)
+            continue
         for index, a in enumerate(rows):
             if a.time is None:
                 continue

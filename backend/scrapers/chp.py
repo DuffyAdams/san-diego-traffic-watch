@@ -26,6 +26,7 @@ from ..incident_facts import narrative_lines
 
 # ── Pre-compiled patterns ──────────────────────────────────────────────────
 _LAT_LON_PATTERN  = re.compile(r"(\d+\.\d+ -\d+\.\d+)")
+_NATIVE_ID = re.compile(r"(\d{6})BC(?:FSP)?(\d+)")
 _EXCLUDED_DETAILS = {"Unit At Scene", "Unit Enroute", "Unit Assigned"}
 
 
@@ -205,63 +206,80 @@ def parse_chp_xml(content):
     dispatches = root.findall("./Center/Dispatch[@ID='BCCC']")
     if root.tag != "State" or len(dispatches) != 1:
         raise ScraperError("CHP XML is missing an unambiguous BCCC dispatch")
-    result = []
-    seen = set()
+    records, skipped = {}, []
+    complete = True
     for log in dispatches[0]:
         if log.tag != "Log":
             raise ScraperError("Unexpected BCCC record")
-        native = log.get("ID", "")
-        match = re.fullmatch(r"(\d{6})BC(?:FSP)?(\d+)", native)
-        if not match or native in seen:
-            raise ScraperError("Invalid or duplicate CHP native ID")
-        seen.add(native)
-        location = _xml_text(log, "Location")
-        if location == "Media Log":
+        if _xml_text(log, "Location") == "Media Log":
             continue
+        native = log.get("ID", "")
+        # One odd record must not cost the feed every other incident.
         try:
-            timestamp = ensure_pst(datetime.strptime(" ".join(_xml_text(log, "LogTime").split()), "%b %d %Y %I:%M%p"))
-            date = datetime.strptime(match[1], "%y%m%d").strftime("%Y-%m-%d")
+            match = _NATIVE_ID.fullmatch(native)
+            if not match:
+                raise ScraperError("Invalid CHP native ID")
+            record = _parse_log(log, native, match)
+        except ScraperError as exc:
+            skipped.append(f"{native or 'no ID'}: {exc}")
+            # It is still listed, so its stored incident must not count as gone.
+            complete = complete and not _NATIVE_ID.fullmatch(native)
+            continue
+        listed = records.get(native)
+        if listed is None or len(record["SourceEvents"]) > len(listed["SourceEvents"]):
+            records[native] = record
+    if skipped:
+        if not records or len(skipped) > max(2, len(records) // 10):
+            raise ScraperError(f"CHP XML has too many unreadable records ({skipped[0]})")
+        safe_print(f"CHP XML: skipped {len(skipped)} unreadable records ({'; '.join(skipped[:3])})")
+    return CHPSnapshot(records.values(), complete=complete)
+
+
+def _parse_log(log, native, match):
+    location = _xml_text(log, "Location")
+    try:
+        timestamp = ensure_pst(datetime.strptime(" ".join(_xml_text(log, "LogTime").split()), "%b %d %Y %I:%M%p"))
+        date = datetime.strptime(match[1], "%y%m%d").strftime("%Y-%m-%d")
+    except ValueError as exc:
+        raise ScraperError("Invalid CHP incident date") from exc
+    raw_type = _xml_text(log, "LogType")
+    if not raw_type or log.find("LogDetails") is None:
+        raise ScraperError("Incomplete CHP incident")
+    events = []
+    for event in log.find("LogDetails"):
+        if event.tag not in {"details", "units"}:
+            raise ScraperError("Unknown CHP detail shape")
+        if len(event) == 0 and not (event.text or "").strip():
+            continue  # CHP represents a valid empty timeline as <details />.
+        time_key, detail_key = ("DetailTime", "IncidentDetail") if event.tag == "details" else ("UnitTime", "UnitDetail")
+        body = _xml_text(event, detail_key)
+        try:
+            dt = ensure_pst(datetime.strptime(" ".join(_xml_text(event, time_key).split()), "%b %d %Y %I:%M%p"))
         except ValueError as exc:
-            raise ScraperError("Invalid CHP incident date") from exc
-        raw_type = _xml_text(log, "LogType")
-        if not raw_type or not location or log.find("LogDetails") is None:
-            raise ScraperError("Incomplete CHP incident")
-        events = []
-        for event in log.find("LogDetails"):
-            if event.tag not in {"details", "units"}:
-                raise ScraperError("Unknown CHP detail shape")
-            if len(event) == 0 and not (event.text or "").strip():
-                continue  # CHP represents a valid empty timeline as <details />.
-            time_key, detail_key = ("DetailTime", "IncidentDetail") if event.tag == "details" else ("UnitTime", "UnitDetail")
-            body = _xml_text(event, detail_key)
-            try:
-                dt = ensure_pst(datetime.strptime(" ".join(_xml_text(event, time_key).split()), "%b %d %Y %I:%M%p"))
-            except ValueError as exc:
-                raise ScraperError("Invalid CHP detail timestamp") from exc
-            if not body:
-                raise ScraperError("Missing CHP event text")
-            sequence = re.match(r"\[(\d+)\]", body)
-            events.append({"time": dt.strftime("%Y-%m-%d %H:%M:%S"), "text": body,
-                           "kind": event.tag, "sequence": int(sequence[1]) if sequence else 0})
-        events.sort(key=lambda event: (event["time"], event["sequence"]))
-        incident = {
-            "No.": match[2], "NativeID": native, "Source": "CHP", "Date": date,
-            "Timestamp": timestamp.strftime("%Y-%m-%d %H:%M:%S"), "RawType": raw_type,
-            "Type": re.sub(r"^[A-Za-z0-9]+-", "", raw_type), "Location": location,
-            "Location Desc.": _xml_text(log, "LocationDesc"), "Area": _xml_text(log, "Area"),
-            "Details": [f"[{event['time']}] {event['text']}" for event in events if event["kind"] == "details"],
-            "DetailsAvailable": True, "SourceEvents": events,
-        }
-        coords = _xml_text(log, "LATLON").split(":")
-        if len(coords) == 2:
-            try:
-                lat, lon = float(coords[0]) / 1_000_000, -abs(float(coords[1]) / 1_000_000)
-                if 32 <= lat <= 43 and -125 <= lon <= -114:
-                    incident.update({"Latitude": lat, "Longitude": lon, "precision": "source"})
-            except ValueError:
-                pass  # Invalid coordinates do not erase otherwise valid incident facts.
-        result.append(incident)
-    return result
+            raise ScraperError("Invalid CHP detail timestamp") from exc
+        if not body:
+            raise ScraperError("Missing CHP event text")
+        sequence = re.match(r"\[(\d+)\]", body)
+        events.append({"time": dt.strftime("%Y-%m-%d %H:%M:%S"), "text": body,
+                       "kind": event.tag, "sequence": int(sequence[1]) if sequence else 0})
+    events.sort(key=lambda event: (event["time"], event["sequence"]))
+    incident = {
+        "No.": match[2], "NativeID": native, "Source": "CHP", "Date": date,
+        "Timestamp": timestamp.strftime("%Y-%m-%d %H:%M:%S"), "RawType": raw_type,
+        "Type": re.sub(r"^[A-Za-z0-9]+-", "", raw_type), "Location": location,
+        "Location Desc.": _xml_text(log, "LocationDesc"), "Area": _xml_text(log, "Area"),
+        "Details": [f"[{event['time']}] {event['text']}" for event in events if event["kind"] == "details"],
+        "DetailsAvailable": True, "SourceEvents": events,
+    }
+    coords = _xml_text(log, "LATLON").split(":")
+    if len(coords) == 2:
+        try:
+            lat, lon = float(coords[0]) / 1_000_000, -abs(float(coords[1]) / 1_000_000)
+            if 32 <= lat <= 43 and -125 <= lon <= -114:
+                incident.update({"Latitude": lat, "Longitude": lon, "precision": "source"})
+        except ValueError:
+            pass  # Invalid coordinates do not erase otherwise valid incident facts.
+    return incident
 
 
 def scrape_chp_xml():
@@ -344,7 +362,7 @@ def scrape_chp_incidents():
                 records = scrape_chp_html()
         _cached = copy.deepcopy(records)
         _last_poll = now
-        return CHPSnapshot(records)
+        return CHPSnapshot(records, complete=getattr(records, "complete", True))
 
 
 def compare_snapshots(html, xml):

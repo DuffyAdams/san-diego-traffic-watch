@@ -23,12 +23,12 @@ class DuplicateTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def add(self, number, time="09:15", notes=(), type="Traffic Hazard", location="I8 E / Lake Murray Wo",
-            source="CHP", cross="", date="2026-12-17", active=1):
+            source="CHP", cross="", date="2026-12-17", active=1, community=""):
         timestamp = f"{date} {time}" + (":00" if len(time) == 5 else "")
         db.save_or_update_incident({
             "No.": number, "NativeID": number if source == "CHP" and "BC" in number else None, "Date": date,
             "Timestamp": timestamp, "Type": type, "Location": location, "Location Desc.": cross,
-            "Source": source, "active": active,
+            "Source": source, "active": active, "Neighborhood": community,
             "Details": [f"[{timestamp}] [{index + 1}] {note}" for index, note in enumerate(notes)],
         }, generate_description_on_insert=False)
 
@@ -115,10 +115,16 @@ class DuplicateTests(unittest.TestCase):
         self.assertEqual(self.links(), {"SDFD-aaaaaaaa": "SDFD-bbbbbbbb", "SDFD-bbbbbbbb": None,
                                         "SDFD-cccccccc": None, "SDFD-dddddddd": None})
 
-    def test_sheriff_calls_with_their_own_numbers_stay_separate(self):
-        for number in ("SDSO-E1", "SDSO-E2"):
-            self.add(number, source="SDSO", location="600 GRANT CT", type="1171 - FIRE")
-        self.assert_separate()
+    def test_sheriff_calls_about_one_event_merge_within_two_minutes(self):
+        fire = dict(source="SDSO", location="600 GRANT CT", type="1171 - FIRE", community="VISTA")
+        self.add("SDSO-E1", "22:29", **fire)
+        self.add("SDSO-E2", "22:31", **fire)
+        self.add("SDSO-E3", "22:33", **fire)  # Near the second call, not the first.
+        self.add("SDSO-E4", "22:29", **{**fire, "type": "242 - BATTERY"})
+        self.add("SDSO-E5", "22:29", **{**fire, "community": "RAMONA"})
+        self.link()
+        self.assertEqual({k: v for k, v in self.links().items() if v}, {"SDSO-E2": "SDSO-E1"})
+        self.assertEqual(self.link(), 0)
 
     def test_feed_shows_one_card_with_everything_from_both_records(self):
         self.add("261217BC0328", "09:15", ["BOX SPRING IN THE #2 LN"], active=0)

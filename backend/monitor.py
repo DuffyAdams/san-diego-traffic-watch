@@ -120,7 +120,9 @@ def _geocode_incident(incident):
         )
 
     elif source == "CHP":
-        query = f"{location_str}, San Diego County, CA" if location_str else "San Diego County, CA"
+        if not location_str:
+            return  # A pin in the middle of the county would be wrong.
+        query = f"{location_str}, San Diego County, CA"
 
     else:
         return
