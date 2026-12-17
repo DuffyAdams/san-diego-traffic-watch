@@ -11,6 +11,14 @@ from ..logging_utils import safe_print
 from . import ScraperError
 
 
+def _unit_codes(item):
+    """Return unit codes from "UnitName" ("E7, M01") or the older "Units" list."""
+    names = item.get("UnitName")
+    if names:
+        return [code.strip() for code in names.split(",") if code.strip()]
+    return [unit["Code"] for unit in item.get("Units") or [] if unit.get("Code")]
+
+
 def scrape_sdfd_incidents():
     """Return a list of incident dicts from the SDFD dispatch API."""
     safe_print("Scraping SDFD incidents...")
@@ -28,8 +36,7 @@ def scrape_sdfd_incidents():
             call_type   = item.get("CallType", "")
             address     = item.get("Address", "")
             cross_street = item.get("CrossStreet", "")
-            units       = item.get("Units", [])
-            unit_codes  = [u.get("Code") for u in units] if units else []
+            unit_codes  = _unit_codes(item)
 
             unique_str  = f"{dt_str}_{address}_{call_type}"
             incident_id = "SDFD-" + hashlib.md5(unique_str.encode()).hexdigest()[:8]
