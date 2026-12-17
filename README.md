@@ -20,7 +20,7 @@ The repository has three main pieces:
 - Runs continuous scrape cycles every 15 seconds and marks stale incidents inactive when they fall out of source feeds.
 - Stores incidents, likes, comments, geocoding cache entries, and API analytics events in SQLite with WAL mode enabled.
 - Places incidents without coordinates on the official SanGIS road map, which ships with the app and needs no network call; the few it cannot place fall back to a cached Nominatim lookup.
-- Filters traffic to a visitor's own commute. Places and routes come from a local copy of the county's road network, so addresses are never sent to a mapping service, put in a URL or stored on the server.
+- Filters traffic to a visitor's own commutes: up to five, each switched on or off in the feed and on the map. Places and routes come from a local copy of the county's road network, so addresses are never sent to a mapping service, put in a URL or stored on the server.
 - Generates incident summaries with GLM Flash through OpenRouter; traffic-impact severity uses conservative source-backed rules.
 - Supports per-device likes and up to two comments per incident using a persistent UUID cookie.
 - Serves incident statistics, operational dashboard metrics, and health checks over JSON endpoints.

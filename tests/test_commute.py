@@ -173,6 +173,16 @@ class CommuteApiTests(unittest.TestCase):
         self.assertEqual(sorted(self.feed()), ["north", "south", "still-open", "yesterday"])
         self.assertEqual(self.feed(self.commute, "?limit=1"), ["north"])
 
+    def test_feed_covers_every_commute_sent(self):
+        self.add("north", "I805 N / Governor No")
+        self.add("south", "I805 S / Governor No")
+        self.add("elsewhere", "I15 N / Governor No")
+        way_back = "{},{};{},{};I-805 S".format(*UC_SAN_DIEGO, *CHULA_VISTA)
+        self.assertEqual(self.feed(way_back), ["south"])
+        for both in (f"{self.commute}~{way_back}", f"{way_back}~{self.commute}", "~".join([self.commute, way_back, way_back])):
+            self.assertEqual(sorted(self.feed(both)), ["north", "south"])
+        self.assertEqual(self.feed(self.commute), ["north"])
+
     def test_commute_returns_lines_for_the_map(self):
         options = self.client.post("/api/commute", json={"from": CHULA_VISTA, "to": UC_SAN_DIEGO}).get_json()
         self.assertEqual(set(options[0]), {"roads", "miles", "line"})
@@ -184,7 +194,8 @@ class CommuteApiTests(unittest.TestCase):
             self.assertEqual(self.client.post("/api/commute", json=body).status_code, 400, body)
         for body in (None, {}, {"text": 5}, {"text": "x" * 101}):
             self.assertEqual(self.client.post("/api/places", json=body).status_code, 400, body)
-        for header in ("x", "1,2;3,4;0", "32.7,-117.1;32.8;0", "32.7,-117.1;32.8,-117.2", "32.7,-117.1;32.7,-117.1;0"):
+        for header in ("x", "1,2;3,4;0", "32.7,-117.1;32.8;0", "32.7,-117.1;32.8,-117.2", "32.7,-117.1;32.7,-117.1;0",
+                       f"{self.commute}~", f"{self.commute}~x", "~".join([self.commute] * 6)):
             self.assertEqual(self.client.get("/api/incidents", headers={"X-Commute": header}).status_code, 400, header)
 
     def test_new_routes_are_limited_but_a_planned_commute_keeps_updating(self):

@@ -37,7 +37,7 @@
   import { buildPostFromIncident, fuzzyMatch, reconcileIncidents } from "./utils/incidents.js";
   import { formatIncidentType, isSigAlert } from "./utils/incidentAppearance.js";
   import { HEADLINE_TYPES, selectHeadlines } from "./utils/headlines.js";
-  import { commuteHeaders, findRoutes, loadCommute, returnRoute, saveCommute } from "./utils/commute.js";
+  import { commuteHeaders, findRoutes, loadCommutes, putCommute, returnRoute, saveCommutes } from "./utils/commute.js";
   import { loadMapLibraries } from "./utils/mapRuntime.js";
   import { lazyComponent } from "./utils/lazyComponent.js";
 
@@ -240,54 +240,76 @@
   $: hasFilters = selectedTypes.size > 0 || selectedLocations.size > 0;
 
   // ── Commute ─────────────────────────────────────────────────────────────
-  // A saved route turns the Traffic tab into every agency's road incidents on it.
+  // Saved routes that are on turn the Traffic tab into every agency's road
+  // incidents on any of them.
   // The other tabs keep showing one agency across the county.
   const COMMUTE_PAGE_SIZE = 50;
-  /** @type {import("./utils/commute.js").Commute | null} */
-  let commute = loadCommute();
-  let commuteSheetOpen = false;
-  let reversingCommute = false;
+  /** @typedef {import("./utils/commute.js").Commute} Commute */
+  let commutes = loadCommutes();
+  /** The open sheet edits one commute, or adds one when it has none. @type {{ commute: Commute | null } | null} */
+  let commuteSheetFor = null;
+  /** @type {number | null} */
+  let reversingCommuteId = null;
 
-  $: commuteOn = Boolean(commute?.on) && activeSource === "CHP";
+  $: commutesShown = activeSource === "CHP" ? commutes.filter((commute) => commute.on).length : 0;
 
-  /** @param {import("./utils/commute.js").Commute | null} next */
-  function setCommute(next) {
-    commute = next;
-    saveCommute(next);
-    if (activeSource !== "CHP") return;
+  /** @param {Commute[]} next */
+  function setCommutes(next) {
+    const before = commuteHeaders(commutes)["X-Commute"];
+    commutes = next;
+    saveCommutes(next);
+    // Changing a commute that is off leaves the feed as it is.
+    if (activeSource !== "CHP" || commuteHeaders(next)["X-Commute"] === before) return;
     selectedTypes = new Set();
     selectedLocations = new Set();
     fetchIncidents();
   }
 
-  function openCommuteSheet() {
-    commuteSheetOpen = true;
+  /** @param {Commute} commute */
+  const toggleCommute = (commute) => setCommutes(putCommute(commutes, { ...commute, on: !commute.on }, commute.id));
+
+  /** @param {Commute | null} commute */
+  function openCommuteSheet(commute) {
+    commuteSheetFor = { commute };
     void commuteSheet.load().then((component) => {
       if (component) return;
-      commuteSheetOpen = false;
+      commuteSheetFor = null;
       addToast(t("toast.viewUnavailable"), "error");
     });
   }
 
-  async function reverseCommute() {
-    if (!commute || reversingCommute) return;
-    const { from, to, roads } = commute;
-    reversingCommute = true;
+  /** Close the sheet and apply its change to the commute it was opened for. @param {(id?: number) => Commute[]} change */
+  function closeCommuteSheet(change) {
+    const id = commuteSheetFor?.commute?.id;
+    commuteSheetFor = null;
+    setCommutes(change(id));
+  }
+
+  /** @param {Commute} commute */
+  async function reverseCommute(commute) {
+    if (reversingCommuteId !== null) return;
+    const { id, from, to, roads } = commute;
+    reversingCommuteId = id;
     try {
       const routes = await findRoutes(to, from);
       if (routes.length === 0) throw new Error("No return route");
-      setCommute({ from: to, to: from, on: true, ...returnRoute(routes, roads) });
+      // It may have been switched, edited or removed while the way back was looked up.
+      const current = commutes.find((saved) => saved.id === id);
+      if (current?.from === from && current.to === to) {
+        setCommutes(putCommute(commutes, { from: to, to: from, on: current.on, ...returnRoute(routes, roads) }, id));
+      }
     } catch (err) {
       console.error("Error reversing commute:", err);
       addToast(t("commute.reverseFailed"), "error");
     } finally {
-      reversingCommute = false;
+      reversingCommuteId = null;
     }
   }
 
   /** The request for one page of whichever feed is open. @param {string | null} [cursor] */
   function feedRequest(cursor = null) {
-    const onCommute = activeSource === "CHP" && commute?.on ? commute : null;
+    const headers = activeSource === "CHP" ? commuteHeaders(commutes) : {};
+    const onCommute = "X-Commute" in headers;
     const limit = onCommute ? COMMUTE_PAGE_SIZE : postsPerPage;
     const url = buildIncidentsUrl({
       limit,
@@ -296,7 +318,6 @@
       locations: selectedLocations,
       source: onCommute ? "all" : activeSource,
     });
-    const headers = commuteHeaders(onCommute);
     return { url, headers, limit, key: `${url} ${headers["X-Commute"] ?? ""}` };
   }
 
@@ -307,7 +328,7 @@
           const searchSpace = `${p.description} ${p.location} ${p.type || ""} ${formatIncidentType(p.type)} ${p.neighborhood || ""} ${p.id}`;
           return fuzzyMatch(searchQuery.trim(), searchSpace);
       })
-      : posts, commuteOn);
+      : posts, commutesShown > 0);
 
   // SIG Alerts outlast dozens of smaller incidents, so ongoing ones stay on top.
   // On a commute, whatever is still going on comes before what has cleared.
@@ -350,7 +371,7 @@
   // belongs to the feed refresh, which knows about writes in flight.
   function syncSigAlerts() {
     // A commute feed only gets the SIG Alerts on its route, which it already has.
-    if (feedStatus !== "ready" || hasFilters || commuteOn) return;
+    if (feedStatus !== "ready" || hasFilters || commutesShown) return;
     const sigAlerts = headlineIncidents.filter((incident) =>
       incident.source === activeSource && isSigAlert(incident.type));
     const ended = new Set(sigAlerts.filter((incident) => !incident.active).map((incident) => incident.incident_no));
@@ -1429,8 +1450,8 @@
 
       <div class="feed-heading">
         <div>
-          <h2>{t(commuteOn ? "commute.title" : `feed.${activeSource}.title`)}</h2>
-          <p>{t(commuteOn ? "commute.agencies" : `feed.${activeSource}.agency`)}{#if feedSummary}<span class="feed-summary">{feedSummary}</span>{/if}</p>
+          <h2>{t(commutesShown ? "commute.title" : `feed.${activeSource}.title`, { count: commutesShown })}</h2>
+          <p>{t(commutesShown ? "commute.agencies" : `feed.${activeSource}.agency`, { count: commutesShown })}{#if feedSummary}<span class="feed-summary">{feedSummary}</span>{/if}</p>
         </div>
         <ViewToggle
           {condensedView}
@@ -1442,11 +1463,12 @@
 
       {#if activeSource === "CHP"}
         <CommuteBar
-          {commute}
-          reversing={reversingCommute}
+          {commutes}
+          reversingId={reversingCommuteId}
+          onAdd={() => openCommuteSheet(null)}
           onEdit={openCommuteSheet}
           onReverse={reverseCommute}
-          onToggle={() => commute && setCommute({ ...commute, on: !commute.on })}
+          onToggle={toggleCommute}
         />
       {/if}
 
@@ -1474,7 +1496,7 @@
     <!-- Load the map tab lazily, then keep it mounted after the first open -->
     {#if $mapTab.component}
       <div style={activeSource === "map" ? "" : "display:none"}>
-        <svelte:component this={$mapTab.component} isVisible={activeSource === "map"} {darkMode} {commute} onToggleCommute={() => commute && setCommute({ ...commute, on: !commute.on })} />
+        <svelte:component this={$mapTab.component} isVisible={activeSource === "map"} {darkMode} {commutes} onToggleCommute={toggleCommute} />
       </div>
     {/if}
 
@@ -1493,12 +1515,12 @@
             <p>Check your connection and try again.</p>
             <button class="empty-action" type="button" disabled={feedStatus === "retrying"} on:click={() => fetchIncidents()}>{feedStatus === "retrying" ? "Trying again…" : "Try again"}</button>
           </div>
-        {:else if posts.length === 0 && commuteOn && !hasFilters}
+        {:else if posts.length === 0 && commutesShown && !hasFilters}
           <div class="empty-state" in:fade={{ duration: 150 }}>
             <div class="empty-icon"><CircleCheck size={25} /></div>
-            <p>{t("commute.clearTitle")}</p>
+            <p>{t("commute.clearTitle", { count: commutesShown })}</p>
             <p>{t("commute.clearSubtitle")}</p>
-            <button class="empty-action" type="button" on:click={() => commute && setCommute({ ...commute, on: false })}>{t("commute.showAll")}</button>
+            <button class="empty-action" type="button" on:click={() => setCommutes(commutes.map((commute) => ({ ...commute, on: false })))}>{t("commute.showAll")}</button>
           </div>
         {:else if posts.length === 0}
           <div class="empty-state" in:fade={{ duration: 150 }}>
@@ -1588,13 +1610,13 @@
   </main>
 
   <ToastContainer />
-  {#if commuteSheetOpen && $commuteSheet.component}
+  {#if commuteSheetFor && $commuteSheet.component}
     <svelte:component
       this={$commuteSheet.component}
-      {commute}
-      onClose={() => (commuteSheetOpen = false)}
-      onSave={(next) => { commuteSheetOpen = false; setCommute(next); }}
-      onRemove={() => { commuteSheetOpen = false; setCommute(null); }}
+      commute={commuteSheetFor.commute}
+      onClose={() => (commuteSheetFor = null)}
+      onSave={(next) => closeCommuteSheet((id) => putCommute(commutes, next, id))}
+      onRemove={() => closeCommuteSheet((id) => commutes.filter((commute) => commute.id !== id))}
     />
   {/if}
   {#if shareRequest}

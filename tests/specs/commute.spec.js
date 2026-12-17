@@ -15,6 +15,14 @@ async function addCommute(page) {
   await expect(page.getByRole("heading", { name: "My commute" })).toBeVisible();
 }
 
+async function addAnother(page) {
+  await page.getByRole("button", { name: "Add another commute" }).click();
+  await pickPlace(page, "From", "1200 main", /El Cajon/);
+  await pickPlace(page, "To", "petco", /Petco Park/);
+  await page.getByRole("button", { name: "Show my commute" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+}
+
 test.beforeEach(async ({ page, request }) => {
   await resetMockData(request);
   await gotoApp(page);
@@ -31,12 +39,68 @@ test("a commute shows only what is on the route, and survives a reload", async (
   await expect(page.getByRole("heading", { name: "My commute" })).toBeVisible();
   await expect(page.locator(".post")).toHaveCount(1);
 
-  const toggle = page.getByRole("switch", { name: "Show only my commute" });
+  const toggle = page.getByRole("switch", { name: "Show Pacific Beach to Downtown San Diego" });
   await toggle.click();
   await expect(page.getByRole("heading", { name: "Traffic incidents" })).toBeVisible();
   await expect(page.locator(".post").nth(3)).toBeVisible();
   await toggle.click();
   await expect(page.locator(".post")).toHaveCount(1);
+});
+
+test("several commutes are switched on and off separately", async ({ page }) => {
+  await addCommute(page);
+  await addAnother(page);
+  const beach = page.getByRole("switch", { name: "Show Pacific Beach to Downtown San Diego" });
+  const cajon = page.getByRole("switch", { name: "Show 1200 E Main St to Petco Park" });
+  const feedFor = (count, action) => Promise.all([
+    page.waitForRequest((request) => (request.headers()["x-commute"] ?? "").split("~").filter(Boolean).length === count
+      && request.url().includes("/api/incidents?") && !request.url().includes("type=")),
+    action(),
+  ]);
+  await expect(page.getByRole("heading", { name: "My commutes" })).toBeVisible();
+
+  const [request] = await feedFor(1, () => beach.click());
+  expect(request.headers()["x-commute"]).toMatch(/^32\.79492,-116\.94013;32\.70739,-117\.15708;/);
+  await expect(page.getByRole("heading", { name: "My commute", exact: true })).toBeVisible();
+
+  // What is saved includes which ones are on.
+  await page.reload();
+  await expect(beach).toHaveAttribute("aria-checked", "false");
+  await expect(cajon).toHaveAttribute("aria-checked", "true");
+  await feedFor(2, () => beach.click());
+  await beach.click();
+  await cajon.click();
+  await expect(page.getByRole("heading", { name: "Traffic incidents" })).toBeVisible();
+
+  // Editing and removing one leaves the other alone.
+  await page.getByRole("button", { name: "Edit commute from 1200 E Main St to Petco Park" }).click();
+  await page.getByRole("button", { name: "Remove commute" }).click();
+  await expect(cajon).toHaveCount(0);
+  await expect(beach).toBeVisible();
+});
+
+test("the map switches each commute too", async ({ page }) => {
+  await addCommute(page);
+  await addAnother(page);
+  await page.getByRole("button", { name: "Map", exact: true }).click();
+  const chips = page.getByRole("group", { name: "My commutes on the map" }).getByRole("button");
+  await expect(chips).toHaveText(["To Downtown San Diego", "To Petco Park"]);
+  const update = page.waitForRequest((request) => /active_only=true/.test(request.url()) && !request.headers()["x-commute"]?.includes("~"));
+  await chips.nth(1).click();
+  expect((await update).headers()["x-commute"]).toBe("32.79984,-117.23504;32.7157,-117.1611;I-5 S");
+  await expect(chips.nth(1)).toHaveAttribute("aria-pressed", "false");
+  await expect(chips.nth(0)).toHaveAttribute("aria-pressed", "true");
+});
+
+test("five commutes are the most", async ({ page }) => {
+  await addCommute(page);
+  await page.evaluate(() => {
+    const [commute] = JSON.parse(localStorage.getItem("commute"));
+    localStorage.setItem("commute", JSON.stringify(Array(5).fill(commute)));
+  });
+  await page.reload();
+  await expect(page.getByRole("switch")).toHaveCount(5);
+  await expect(page.getByRole("button", { name: /Add another/ })).toHaveCount(0);
 });
 
 test("addresses are never part of a URL", async ({ page }) => {
@@ -55,7 +119,7 @@ test("the other way to go and the way back keep the chosen freeway", async ({ pa
   await page.getByRole("radio", { name: /SR-163 S/ }).check({ force: true });
   await page.getByRole("button", { name: "Show my commute" }).click();
   await expect(page.locator(".commute-bar")).toContainText("via SR-163 S");
-  await page.getByRole("button", { name: "Swap direction" }).click();
+  await page.getByRole("button", { name: /^Swap direction of/ }).click();
   await expect(page.locator(".commute-bar")).toContainText("Petco Park → Pacific Beach");
   await expect(page.locator(".commute-bar")).toContainText("via SR-163 N");
 
@@ -113,7 +177,8 @@ test("the commute sheet and bar meet accessibility checks in both themes", async
     expect((await new AxeBuilder({ page }).include("dialog").analyze()).violations).toEqual([]);
     await pickPlace(page, "To", "downtown", /Downtown/);
     await page.getByRole("button", { name: "Show my commute" }).click();
-    await expect(page.getByRole("switch")).toBeVisible();
+    await addAnother(page);
+    await page.getByRole("switch").last().click();
     await page.waitForTimeout(350);
     expect((await new AxeBuilder({ page }).include(".commute-bar").analyze()).violations).toEqual([]);
   }

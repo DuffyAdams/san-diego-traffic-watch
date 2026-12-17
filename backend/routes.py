@@ -43,6 +43,7 @@ MAX_FILTER_LENGTH = 80
 MAX_COMMENT_LENGTH = 500
 MAX_USERNAME_LENGTH = 40
 MAX_PLACE_LENGTH = 100
+MAX_COMMUTES = 5
 # The revision in the key retires changed feeds at once; this only bounds memory.
 READ_CACHE_TTL = 60
 STATS_CACHE_TTL = 45
@@ -376,16 +377,25 @@ def _parse_point(value):
     return lat, lon
 
 
-def _commute_route():
-    """Read ``X-Commute: lat,lon;lat,lon;I-805 N|SR-52 W`` as (cache key, route).
+def _commute_routes():
+    """Read the commutes in ``X-Commute``, separated by "~", as (cache key, routes)."""
+    header = request.headers.get("X-Commute")
+    if not header:
+        return None, None
+    commutes = header.split("~")
+    if len(commutes) > MAX_COMMUTES:
+        abort(400, description="Too many commutes")
+    routes = dict(_commute_route(commute) for commute in commutes)
+    return tuple(sorted(routes)), list(routes.values())
+
+
+def _commute_route(commute):
+    """Read ``lat,lon;lat,lon;I-805 N|SR-52 W`` as (cache key, route).
 
     The last part names the chosen route's main roads, which still finds it after
     the road map is rebuilt.
     """
-    header = request.headers.get("X-Commute")
-    if not header:
-        return None, None
-    parts = header.split(";")
+    parts = commute.split(";")
     if len(parts) != 3:
         abort(400, description="Invalid commute")
     start, end = (_parse_point(part.split(",")) for part in parts[:2])
@@ -443,15 +453,15 @@ def get_incidents():
     active_only = request.args.get("active_only", "false").lower() == "true"
     date_filter = _get_date_filter()
 
-    commute, route = _commute_route()
+    commutes, routes = _commute_routes()
 
-    cache_key = _cache_key("incidents", INCIDENT_CACHE_ARGS, incident_revision.value, commute)
+    cache_key = _cache_key("incidents", INCIDENT_CACHE_ARGS, incident_revision.value, commutes)
     incidents = _get_cached_response(cache_key)
     if incidents is None:
         incidents = read_incidents(
             limit=limit, cursor=cursor, incident_types=incident_types,
             locations=locations, sources=sources, active_only=active_only,
-            date_filter=date_filter, device_uuid=None, route=route,
+            date_filter=date_filter, device_uuid=None, routes=routes,
         )
         _set_cached_response(cache_key, incidents, READ_CACHE_TTL)
 

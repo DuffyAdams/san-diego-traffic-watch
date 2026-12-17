@@ -17,24 +17,37 @@
     // MapTab fetches its own complete dataset.
     export let isVisible = false;
     export let darkMode = true;
-    /** @type {import("../../utils/commute.js").Commute | null} */
-    export let commute = null;
+    /** @type {import("../../utils/commute.js").Commute[]} */
+    export let commutes = [];
+    /** @type {(commute: import("../../utils/commute.js").Commute) => void} */
     export let onToggleCommute = () => {};
 
     $: if (map) applyMapTheme(map, darkMode);
 
-    // ── Commute ─────────────────────────────────────────────────────────
-    // While it is on, the map draws the route and lists only what is on it.
-    $: route = commute?.on ? commute : null;
-    $: if (map && mapStatus === "ready") drawRoute(route, darkMode);
-    $: if (map && mapStatus === "ready" && isVisible) frameRoute(route);
-    $: refetchFor(route);
+    // ── Commutes ────────────────────────────────────────────────────────
+    // While any are on, the map draws their routes and lists only what is on them.
+    $: routes = commutes.filter((commute) => commute.on);
+    // Names the same routes the same way, so editing one that is off changes nothing here.
+    $: routeHeaders = commuteHeaders(routes);
+    $: routesKey = routeHeaders["X-Commute"] ?? "";
+    $: if (map && mapStatus === "ready") drawRoutes(routes, darkMode);
+    $: if (map && mapStatus === "ready" && isVisible) frameRoutes(routesKey);
+    $: refetchFor(routesKey);
 
-    let framedLine = null;
-    let listedRoute = null;
+    let framedRoutes = "";
+    let listedRoutes = "";
 
-    function drawRoute(shown, dark) {
-        const data = { type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: shown?.line ?? [] } };
+    /** One commute needs no name; several go by where they lead, if that tells them apart. */
+    function commuteLabel(commute, all) {
+        if (all.length === 1) return t("commute.title", { count: 1 });
+        const { from, to } = commute;
+        return all.filter((other) => other.to.name === to.name).length === 1
+            ? t("commute.mapTo", { to: to.name })
+            : `${from.name} → ${to.name}`;
+    }
+
+    function drawRoutes(shown, dark) {
+        const data = { type: "Feature", properties: {}, geometry: { type: "MultiLineString", coordinates: shown.map((route) => route.line) } };
         const source = map.getSource("commute");
         if (source) {
             source.setData(data);
@@ -49,20 +62,20 @@
         map.setPaintProperty("commute_line", "line-color", dark ? "#409cff" : "#0a6fe0");
     }
 
-    /** Bring a newly shown route into view, unless an incident was asked for. */
-    function frameRoute(shown) {
-        const line = shown?.line ?? null;
-        if (line === framedLine) return;
-        framedLine = line;
-        if (!line?.length || $activeMarkerId) return;
-        const bounds = line.reduce((box, point) => box.extend(point), new maplibregl.LngLatBounds(line[0], line[0]));
+    /** Bring newly shown routes into view, unless an incident was asked for. */
+    function frameRoutes(key) {
+        if (key === framedRoutes) return;
+        framedRoutes = key;
+        const points = routes.flatMap((route) => route.line);
+        if (points.length === 0 || $activeMarkerId) return;
+        const bounds = points.reduce((box, point) => box.extend(point), new maplibregl.LngLatBounds(points[0], points[0]));
         map.resize();
-        map.fitBounds(bounds, { padding: { top: 76, bottom: 48, left: 48, right: 64 }, maxZoom: 14, duration: motionDuration(600) });
+        map.fitBounds(bounds, { padding: { top: 108, bottom: 48, left: 48, right: 64 }, maxZoom: 14, duration: motionDuration(600) });
     }
 
-    function refetchFor(shown) {
-        if (shown === listedRoute) return;
-        listedRoute = shown;
+    function refetchFor(key) {
+        if (key === listedRoutes) return;
+        listedRoutes = key;
         incidentsController?.abort();
         incidentsController = undefined;
         allIncidents = [];
@@ -234,7 +247,7 @@
         try {
             const res = await fetch("/api/incidents?limit=150&active_only=true", {
                 signal: controller.signal,
-                headers: commuteHeaders(route),
+                headers: routeHeaders,
             });
             if (!res.ok) return;
             const data = await res.json();
@@ -1111,13 +1124,17 @@
                     {label}
                 </button>
             {/each}
-            {#if commute}
-                <button class="filter-btn" class:active={commute.on} aria-pressed={commute.on} on:click={onToggleCommute} type="button">
-                    <Route size={15} aria-hidden="true" />
-                    {t("commute.mapToggle")}
-                </button>
-            {/if}
         </div>
+        {#if commutes.length > 0}
+            <div class="map-commutes" role="group" aria-label={t("commute.mapGroup")}>
+                {#each commutes as commute (commute.id)}
+                    <button class="filter-btn" class:active={commute.on} aria-pressed={commute.on} title={`${commute.from.name} → ${commute.to.name}`} on:click={() => onToggleCommute(commute)} type="button">
+                        <Route size={15} aria-hidden="true" />
+                        <span>{commuteLabel(commute, commutes)}</span>
+                    </button>
+                {/each}
+            </div>
+        {/if}
     </div>
 
     <div class="incident-log">
@@ -1145,7 +1162,7 @@
                 </button>
             {/each}
             {#if activeIncidents.length === 0}
-                <div class="empty-log">{route ? "Nothing active on your route" : "No active incidents"}</div>
+                <div class="empty-log">{routes.length > 0 ? t("commute.mapEmpty", { count: routes.length }) : "No active incidents"}</div>
             {/if}
         </div>
     </div>
@@ -1216,6 +1233,24 @@
         gap: 8px;
         max-width: calc(100% - 72px);
     }
+
+    /* Below the agencies, scrolling sideways rather than covering more of the map. */
+    .map-commutes {
+        position: absolute;
+        top: 52px;
+        left: 0;
+        z-index: 1;
+        display: flex;
+        gap: 8px;
+        max-width: calc(100% - 60px);
+        padding: 4px 12px 8px;
+        overflow-x: auto;
+        scrollbar-width: none;
+    }
+
+    .map-commutes .filter-btn { flex: none; max-width: 240px; }
+    .map-commutes .filter-btn > :global(svg) { flex: none; }
+    .map-commutes .filter-btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
     .filter-btn {
         position: relative;

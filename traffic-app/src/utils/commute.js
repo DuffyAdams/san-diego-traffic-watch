@@ -1,43 +1,62 @@
-// The visitor's commute: saved on this device only, and sent to our own server
+// The visitor's commutes: saved on this device only, and sent to our own server
 // in request bodies and a header so addresses never end up in a logged URL.
 const STORAGE_KEY = "commute";
+/** The server accepts this many at once. */
+export const MAX_COMMUTES = 5;
 
 /**
  * @typedef {{ name: string, area: string, lat: number, lon: number }} Place
  * @typedef {{ roads: string[], miles: number, line: [number, number][] }} CommuteRoute
- * @typedef {{ from: Place, to: Place, on: boolean } & CommuteRoute} Commute
+ * @typedef {{ from: Place, to: Place, on: boolean } & CommuteRoute} CommuteChoice
+ * @typedef {{ id: number } & CommuteChoice} Commute
  */
 
 const isPlace = (place) =>
   typeof place?.name === "string" && Number.isFinite(place.lat) && Number.isFinite(place.lon);
 
-/** @returns {Commute | null} */
-export function loadCommute() {
+const isCommute = (saved) =>
+  isPlace(saved?.from) && isPlace(saved.to) && Array.isArray(saved.roads) && Array.isArray(saved.line);
+
+/** @returns {Commute[]} */
+export function loadCommutes() {
   try {
-    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "null");
-    return isPlace(saved?.from) && isPlace(saved.to) && Array.isArray(saved.roads) && Array.isArray(saved.line)
-      ? saved
-      : null;
+    // A single saved commute, from before there could be several, still loads.
+    return [JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "[]")].flat()
+      .filter(isCommute)
+      .slice(0, MAX_COMMUTES)
+      .map((commute, i) => ({ ...commute, id: i + 1 }));
   } catch {
-    return null;
+    return [];
   }
 }
 
-/** @param {Commute | null} commute */
-export function saveCommute(commute) {
+/** @param {Commute[]} commutes */
+export function saveCommutes(commutes) {
   try {
-    if (commute) localStorage.setItem(STORAGE_KEY, JSON.stringify(commute));
+    if (commutes.length > 0) localStorage.setItem(STORAGE_KEY, JSON.stringify(commutes));
     else localStorage.removeItem(STORAGE_KEY);
   } catch {
-    // Storage is full or blocked: the commute still works until the page closes.
+    // Storage is full or blocked: the commutes still work until the page closes.
   }
 }
 
-/** @param {Commute | null} commute @returns {Record<string, string>} */
-export function commuteHeaders(commute) {
-  if (!commute) return {};
-  const { from, to, roads } = commute;
-  return { "X-Commute": `${from.lat},${from.lon};${to.lat},${to.lon};${roads.join("|")}` };
+/** Replace the commute with this id, or add a new one. @param {Commute[]} commutes @param {CommuteChoice} choice @param {number} [id] */
+export function putCommute(commutes, choice, id) {
+  if (commutes.some((commute) => commute.id === id)) {
+    return commutes.map((commute) => (commute.id === id ? { ...choice, id } : commute));
+  }
+  return [...commutes, { ...choice, id: Math.max(0, ...commutes.map((commute) => commute.id)) + 1 }];
+}
+
+/** Ask for incidents on any of the commutes that are on. @param {Commute[]} commutes @returns {Record<string, string>} */
+export function commuteHeaders(commutes) {
+  const shown = commutes.filter((commute) => commute.on);
+  if (shown.length === 0) return {};
+  return {
+    "X-Commute": shown
+      .map(({ from, to, roads }) => `${from.lat},${from.lon};${to.lat},${to.lon};${roads.join("|")}`)
+      .join("~"),
+  };
 }
 
 async function post(url, body, signal) {

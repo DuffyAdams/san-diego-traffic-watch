@@ -1,54 +1,84 @@
 <script>
-    // Sits above the traffic feed: an invitation until a commute is saved, then a
-    // summary of it with a switch between "my route" and the whole county.
+    // Sits above the traffic feed: an invitation until a commute is saved, then
+    // each commute with its own switch. The feed shows whatever is on any of them.
     import ArrowUpDown from "lucide-svelte/icons/arrow-up-down";
     import ChevronRight from "lucide-svelte/icons/chevron-right";
+    import Plus from "lucide-svelte/icons/plus";
     import Route from "lucide-svelte/icons/route";
+    import { MAX_COMMUTES } from "../../utils/commute.js";
     import { t } from "../../utils/i18n.js";
 
-    /** @type {import("../../utils/commute.js").Commute | null} */
-    export let commute = null;
-    export let reversing = false;
+    /** @typedef {import("../../utils/commute.js").Commute} Commute */
+
+    /** @type {Commute[]} */
+    export let commutes = [];
+    /** The commute whose way back is being looked up. @type {number | null} */
+    export let reversingId = null;
+    export let onAdd = () => {};
+    /** @type {(commute: Commute) => void} */
     export let onEdit = () => {};
+    /** @type {(commute: Commute) => void} */
     export let onReverse = () => {};
+    /** @type {(commute: Commute) => void} */
     export let onToggle = () => {};
 </script>
 
-<div class="commute-bar" class:on={commute?.on}>
-    <button class="summary" type="button" on:click={onEdit} aria-label={commute ? t("commute.edit", { from: commute.from.name, to: commute.to.name }) : undefined}>
-        <span class="icon"><Route size={20} aria-hidden="true" /></span>
-        <span class="text" class:on-route={commute}>
-            {#if commute}
-                <strong>{commute.from.name} <span aria-hidden="true">→</span> {commute.to.name}</strong>
-                <span>{t("commute.via", { roads: commute.roads.slice(0, 3).join(", "), miles: commute.miles })}</span>
-            {:else}
+<div class="commute-bar">
+    {#each commutes as commute (commute.id)}
+        {@const ends = { from: commute.from.name, to: commute.to.name }}
+        <div class="commute" class:on={commute.on} role="group" aria-label={`${ends.from} to ${ends.to}`}>
+            <button class="summary" type="button" on:click={() => onEdit(commute)} aria-label={t("commute.edit", ends)}>
+                <span class="icon"><Route size={20} aria-hidden="true" /></span>
+                <span class="text">
+                    <strong>{ends.from} <span aria-hidden="true">→</span> {ends.to}</strong>
+                    <span>{t("commute.via", { roads: commute.roads.slice(0, 3).join(", "), miles: commute.miles })}</span>
+                </span>
+            </button>
+            <button class="reverse" type="button" disabled={reversingId !== null} on:click={() => onReverse(commute)} aria-label={t("commute.reverseOne", ends)} title={t("commute.reverse")}>
+                <ArrowUpDown size={18} aria-hidden="true" />
+            </button>
+            <button class="switch" type="button" role="switch" aria-checked={commute.on} aria-label={t("commute.toggle", ends)} on:click={() => onToggle(commute)}>
+                <span></span>
+            </button>
+        </div>
+    {/each}
+    {#if commutes.length === 0}
+        <button class="summary invitation" type="button" on:click={onAdd}>
+            <span class="icon"><Route size={20} aria-hidden="true" /></span>
+            <span class="text">
                 <strong>{t("commute.add")}</strong>
                 <span>{t("commute.invitation")}</span>
-            {/if}
-        </span>
-        {#if !commute}<ChevronRight size={18} aria-hidden="true" />{/if}
-    </button>
-    {#if commute}
-        <button class="reverse" type="button" disabled={reversing} on:click={onReverse} aria-label={t("commute.reverse")} title={t("commute.reverse")}>
-            <ArrowUpDown size={18} aria-hidden="true" />
+            </span>
+            <ChevronRight size={18} aria-hidden="true" />
         </button>
-        <button class="switch" type="button" role="switch" aria-checked={commute.on} aria-label={t("commute.toggle")} on:click={onToggle}>
-            <span></span>
+    {:else if commutes.length < MAX_COMMUTES}
+        <button class="another" type="button" on:click={onAdd}>
+            <span><Plus size={18} aria-hidden="true" /></span>
+            {t("commute.addAnother")}
         </button>
     {/if}
 </div>
 
 <style>
     .commute-bar {
-        display: flex;
-        align-items: center;
-        gap: 4px;
-        min-height: 60px;
         margin-bottom: 16px;
-        padding-right: 14px;
         border-radius: var(--radius-lg);
         background: var(--bg-surface);
         box-shadow: var(--shadow-sm);
+    }
+
+    .commute { position: relative; display: flex; align-items: center; gap: 4px; min-height: 60px; padding-right: 14px; }
+
+    /* Lines between rows start at the text, like a native list. */
+    .commute + .commute::before,
+    .another::before {
+        content: "";
+        position: absolute;
+        top: 0;
+        left: 62px;
+        right: 0;
+        height: 1px;
+        background: var(--border-color);
     }
 
     button { border: 0; background: transparent; color: inherit; cursor: pointer; }
@@ -65,6 +95,7 @@
         text-align: left;
     }
 
+    .invitation { width: 100%; padding-right: 14px; }
     .summary > :global(svg) { flex: none; color: var(--text-muted); }
     .summary:hover strong { text-decoration: underline; text-underline-offset: 3px; }
 
@@ -79,13 +110,30 @@
         color: var(--text-muted);
     }
 
-    .on .icon, .commute-bar:not(:has(.switch)) .icon { background: var(--button-bg); color: #fff; }
+    .on .icon, .invitation .icon { background: var(--button-bg); color: #fff; }
 
     .text { flex: 1; min-width: 0; }
     .text > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .text strong { font-weight: 600; line-height: 1.3; }
     .text strong span { color: var(--text-muted); }
     .text > span { color: var(--text-muted); font-size: 0.8125rem; }
+
+    .another {
+        position: relative;
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        width: 100%;
+        min-height: 48px;
+        padding: 6px 14px;
+        border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+        color: var(--accent-primary);
+        font-weight: 500;
+        text-align: left;
+    }
+
+    .another:hover { background: var(--hover-bg); }
+    .another span { display: grid; place-items: center; width: 36px; }
 
     .reverse {
         flex: none;
@@ -131,7 +179,7 @@
 
     /* Both ends of the trip matter more than keeping them on one line. */
     @media (max-width: 650px) {
-        .on-route strong { display: -webkit-box; white-space: normal; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+        .commute strong { display: -webkit-box; white-space: normal; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
     }
 
     /* Larger text needs the second line more than it needs one tidy row. */

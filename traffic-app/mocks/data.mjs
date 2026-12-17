@@ -562,11 +562,13 @@ export function commuteRoutes(from, to) {
   ];
 }
 
-/** Keep the last day's road incidents beside the route the header names. */
+/** Keep the last day's road incidents beside any route the header names. */
 function onCommute(incidents, header) {
-  const [from, to, roads] = header.split(";");
-  const routes = commuteRoutes(from.split(",").map(Number), to.split(",").map(Number));
-  const { line } = routes.find((route) => route.roads.join("|") === roads) ?? routes[0];
+  const line = header.split("~").flatMap((commute) => {
+    const [from, to, roads] = commute.split(";");
+    const routes = commuteRoutes(from.split(",").map(Number), to.split(",").map(Number));
+    return (routes.find((route) => route.roads.join("|") === roads) ?? routes[0]).line;
+  });
   return filterByDate(incidents, "day").filter(({ type, latitude, longitude }) =>
     !/police|medical|rescue/i.test(type) &&
     line.some(([lon, lat]) => Math.hypot(lat - latitude, lon - longitude) < 0.012));

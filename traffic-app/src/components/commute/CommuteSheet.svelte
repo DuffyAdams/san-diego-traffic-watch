@@ -7,10 +7,10 @@
     import { findRoutes, returnRoute } from "../../utils/commute.js";
     import { t } from "../../utils/i18n.js";
 
-    /** @type {import("../../utils/commute.js").Commute | null} */
+    /** The one to edit, or null to add one. @type {import("../../utils/commute.js").Commute | null} */
     export let commute = null;
     export let onClose = () => {};
-    /** @type {(commute: import("../../utils/commute.js").Commute) => void} */
+    /** @type {(commute: import("../../utils/commute.js").CommuteChoice) => void} */
     export let onSave = () => {};
     export let onRemove = () => {};
 
@@ -67,7 +67,7 @@
     onDestroy(() => controller?.abort());
 </script>
 
-<Sheet title={t("commute.title")} closeLabel={t("commute.close")} {onClose} className="commute-sheet">
+<Sheet title={t(commute ? "commute.editTitle" : "commute.newTitle")} closeLabel={t("commute.close")} {onClose} className="commute-sheet">
     <form class="commute-form" on:submit|preventDefault={save}>
         <div class="body">
             <div class="places">

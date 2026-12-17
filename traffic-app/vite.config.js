@@ -2,6 +2,10 @@ import { defineConfig } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { createMockApiHandler } from "./mocks/api.mjs";
 
+// MapLibre starts its worker from its own source text. Rewriting class fields
+// moves a helper out of that text, and GeoJSON layers then fail.
+const keepClassFields = { supported: { "class-field": true, "class-static-field": true } };
+
 export default defineConfig(({ mode, command, isPreview }) => {
   const useMocks = command === "serve" && !isPreview &&
     (mode === "mock" || (mode === "development" && !process.env.VITE_PROD_URL));
@@ -31,11 +35,7 @@ export default defineConfig(({ mode, command, isPreview }) => {
     define: {
       "import.meta.env.VITE_MOCK_DATA": JSON.stringify(useMocks),
     },
-    esbuild: {
-      // MapLibre starts its worker from its own source text. Rewriting class
-      // fields moves a helper out of that text, and GeoJSON layers then fail.
-      supported: { "class-field": true, "class-static-field": true },
-    },
+    esbuild: keepClassFields,
     build: {
       // MapLibre is already lazy-loaded into its own chunk; its renderer is
       // intentionally larger than Vite's generic warning threshold.
@@ -43,6 +43,7 @@ export default defineConfig(({ mode, command, isPreview }) => {
     },
     optimizeDeps: {
       include: ["lucide-svelte"],
+      esbuildOptions: keepClassFields,
     },
     server: {
       host: process.env.VITE_DEV_HOST || "0.0.0.0",

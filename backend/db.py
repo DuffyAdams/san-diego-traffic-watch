@@ -242,12 +242,12 @@ def read_incidents(
     cursor=None,
     date_filter=None,
     device_uuid=None,
-    route=None,
+    routes=None,
 ):
     """Fetch incidents with optional filtering, cursor-based pagination, and embedded comments.
 
-    ``route`` keeps what affects one commute now: the last day's reports on it,
-    plus older ones that are still open.
+    ``routes`` keeps what affects any of these commutes now: the last day's
+    reports on them, plus older ones that are still open.
     """
     with sqlite_connection(DB_FILE) as conn:
         conn.row_factory = sqlite3.Row
@@ -263,12 +263,12 @@ def read_incidents(
             _in(conditions, params, "location", locations)
         if active_only:
             conditions.append(ACTIVE_SQL)
-        if route:
-            conn.create_function("affects_route", 5, route.affected_by)
+        if routes:
+            conn.create_function("affects_routes", 5, lambda *report: any(route.affected_by(*report) for route in routes))
             now = now_pst()
             conditions.append(f"timestamp >= ? AND (timestamp >= ? OR {ACTIVE_SQL})")
             params.extend((now - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S") for days in (14, 1))
-            conditions.append("affects_route(source, type, location, latitude, longitude)")
+            conditions.append("affects_routes(source, type, location, latitude, longitude)")
         if date_filter in ("day", "daily"):
             conditions.append("date = ?")
             params.append(pst_date_str())
