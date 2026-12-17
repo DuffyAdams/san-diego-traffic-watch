@@ -52,3 +52,22 @@ test("cached formatters preserve options and relative timestamps use the shared 
   assert.equal(formatRelativeTimeFromNow(date, { now: date.getTime() + 30000 }), "30 sec. ago");
   assert.equal(formatRelativeTimeFromNow(date, { now: date.getTime() + 120000 }), "2 min. ago");
 });
+
+test("a merged incident takes the place of the duplicate card on screen", () => {
+  const duplicate = { ...incident, incident_no: "FSP-1" };
+  const posts = [{ ...buildPostFromIncident(duplicate), showComments: true, newComment: "draft" }];
+  const lead = { ...incident, incident_no: "CHP-1", duplicates: [{ incident_no: "FSP-1", timestamp: duplicate.timestamp }] };
+  const result = reconcileIncidents(posts, [lead]);
+  assert.deepEqual(result.posts.map((post) => post.id), ["CHP-1"]);
+  assert.equal(result.posts[0].newComment, "draft");
+  assert.equal(result.posts[0].showComments, true);
+  assert.equal(result.additions.length - result.replaced, 0);
+});
+
+test("a duplicate is dropped when the incident it repeats is already on screen", () => {
+  const posts = ["CHP-1", "FSP-1"].map((incident_no) => buildPostFromIncident({ ...incident, incident_no }));
+  const lead = { ...incident, incident_no: "CHP-1", duplicates: [{ incident_no: "FSP-1", timestamp: incident.timestamp }] };
+  const first = reconcileIncidents(posts, [lead]);
+  assert.deepEqual(first.posts.map((post) => post.id), ["CHP-1"]);
+  assert.equal(reconcileIncidents(first.posts, [lead]).posts, first.posts);
+});

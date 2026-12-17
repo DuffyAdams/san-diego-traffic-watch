@@ -31,6 +31,7 @@ from .runtime_metrics import record_scrape_success
 from .sqlite_utils import sqlite_connection
 from .description_jobs import run_one
 from .chp_identity import resolve_chp_identities
+from .duplicates import link_recent
 
 
 _description_executor = ThreadPoolExecutor(max_workers=2)
@@ -266,6 +267,7 @@ def run_monitor_cycle(scrapers=None):
         active_ids_by_source.pop(source, None)
 
     _mark_inactive(active_ids_by_source)
+    _link_duplicates()
     _schedule_description_refresh()
     _schedule_description_refresh()
     return time.perf_counter() - cycle_start
@@ -289,6 +291,26 @@ def monitor_traffic_data(interval=15):
             time.sleep(interval)
     except KeyboardInterrupt:
         safe_print("Monitoring stopped by user.")
+
+
+_linked_revision = None
+
+
+def _link_duplicates():
+    """Merge records of one event, only when incident data changed since last time."""
+    global _linked_revision
+    revision = incident_revision.value
+    if revision == _linked_revision:
+        return
+    try:
+        linked = link_recent(DB_FILE)
+    except Exception as exc:
+        # The feed stays correct without links; the next cycle tries again.
+        safe_print(f"Error linking duplicate incidents: {exc}")
+        return
+    _linked_revision = revision
+    if linked:
+        safe_print(f"Linked duplicate incidents: {linked} rows changed")
 
 
 def _mark_inactive(active_ids_by_source):

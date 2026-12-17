@@ -1,11 +1,12 @@
 import copy
+from datetime import datetime
 import os
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from backend import db
+from backend import db, duplicates
 from backend.chp_identity import resolve_chp_identities
 from backend.scrapers import ScraperError
 from backend.scrapers import chp
@@ -152,7 +153,6 @@ class CHPIdentityTests(unittest.TestCase):
         fsp = {**self.record, 'NativeID': '260923BCFSP0007'}
         mapped = resolve_chp_identities([self.record, fsp], self.path)
         self.assertEqual({r['No.'] for r in mapped}, {'260923BC0007', '260923BCFSP0007'})
-        self.assertEqual(mapped[1]['RelatedIncidentID'], mapped[0]['No.'])
 
     def test_correlated_fsp_preserves_row_but_skips_duplicate_feed_and_ai(self):
         fsp = {**self.record, 'NativeID': '260923BCFSP0007'}
@@ -160,15 +160,11 @@ class CHPIdentityTests(unittest.TestCase):
         with patch.object(db, 'DB_FILE', self.path):
             for record in mapped:
                 db.save_or_update_incident(record, generate_description_on_insert=False)
+            self.assertEqual(duplicates.link_recent(self.path, now=datetime(2026, 9, 23, 12)), 1)
             self.assertEqual(len(db.read_incidents()), 1)
         with sqlite_connection(self.path) as conn:
             self.assertEqual(conn.execute('SELECT COUNT(*) FROM incidents').fetchone()[0], 2)
-            self.assertEqual(conn.execute('SELECT COUNT(*) FROM description_jobs').fetchone()[0], 1)
-
-    def test_same_location_alone_never_merges_fsp(self):
-        fsp = {**self.record, 'NativeID': '260923BCFSP0007', 'Details': ['Different incident']}
-        mapped = resolve_chp_identities([self.record, fsp], self.path)
-        self.assertIsNone(mapped[1]['RelatedIncidentID'])
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM description_jobs WHERE status != 'related'").fetchone()[0], 1)
 
     def test_ambiguous_legacy_identity_does_not_overwrite_existing(self):
         with patch.object(db, 'DB_FILE', self.path):

@@ -22,6 +22,7 @@ from .config import (
 )
 from .api_support import BoundedTTLCache, KeyedLockPool, RateLimiter, incident_revision
 from .db import read_incidents, with_user_like_state
+from .duplicates import ACTIVE_SQL, member_ids
 from .logging_utils import safe_print
 from .runtime_metrics import get_runtime_metrics, record_api_request
 from .description_jobs import usage_metrics
@@ -433,7 +434,7 @@ def get_dashboard_metrics():
         cur = conn.cursor()
 
         total_incidents = _count_query(cur, "SELECT COUNT(*) FROM incidents WHERE related_incident IS NULL")
-        active_incidents = _count_query(cur, "SELECT COUNT(*) FROM incidents WHERE active = 1 AND related_incident IS NULL")
+        active_incidents = _count_query(cur, f"SELECT COUNT(*) FROM incidents WHERE {ACTIVE_SQL} AND related_incident IS NULL")
         incidents_in_range = _count_query(
             cur,
             f"SELECT COUNT(*) FROM incidents WHERE related_incident IS NULL AND {incident_clause}",
@@ -550,24 +551,28 @@ def like_incident(incident_id):
             cur.execute("SELECT 1 FROM incidents WHERE incident_no = ?", (incident_id,))
             if not cur.fetchone():
                 abort(404, description="Incident not found")
+            # A merged card also shows reactions left on the records it absorbed.
+            members = member_ids(conn, incident_id)
+            member_marks = ",".join("?" for _ in members)
             if request.method == "DELETE":
-                cur.execute(
-                    "DELETE FROM likes WHERE incident_no = ? AND device_uuid = ?",
-                    (incident_id, device_uuid),
-                )
-                if cur.rowcount:
+                for member in members:
                     cur.execute(
-                        """
-                        UPDATE incidents
-                        SET likes = MAX(likes - 1, 0)
-                        WHERE incident_no = ?
-                        """,
-                        (incident_id,),
+                        "DELETE FROM likes WHERE incident_no = ? AND device_uuid = ?",
+                        (member, device_uuid),
                     )
+                    if cur.rowcount:
+                        cur.execute(
+                            """
+                            UPDATE incidents
+                            SET likes = MAX(likes - 1, 0)
+                            WHERE incident_no = ?
+                            """,
+                            (member,),
+                        )
             else:
                 cur.execute(
-                    "SELECT 1 FROM likes WHERE incident_no = ? AND device_uuid = ?",
-                    (incident_id, device_uuid),
+                    f"SELECT 1 FROM likes WHERE incident_no IN ({member_marks}) AND device_uuid = ?",
+                    (*members, device_uuid),
                 )
                 if cur.fetchone():
                     return jsonify({"error": "You already liked this post."}), 400
@@ -588,9 +593,14 @@ def like_incident(incident_id):
 
     with sqlite_connection(DB_FILE) as conn:
         cur = conn.cursor()
-        cur.execute("SELECT likes FROM incidents WHERE incident_no = ?", (incident_id,))
-        result = cur.fetchone()
-        likes_count = result[0] if result else 0
+        # One number can have several rows, so count each number once.
+        cur.execute(
+            f"""SELECT SUM(likes) FROM (
+                SELECT MAX(likes) AS likes FROM incidents
+                WHERE incident_no IN ({member_marks}) GROUP BY incident_no)""",
+            members,
+        )
+        likes_count = cur.fetchone()[0] or 0
 
     response = jsonify(
         {
@@ -648,14 +658,15 @@ def comment_incident(incident_id):
                 )
                 conn.commit()
                 _clear_response_cache()
+                members = member_ids(conn, incident_id)
                 cur.execute(
-                    """
+                    f"""
                     SELECT username, comment, timestamp
                     FROM comments
-                    WHERE incident_no = ?
+                    WHERE incident_no IN ({",".join("?" for _ in members)})
                     ORDER BY timestamp ASC
                     """,
-                    (incident_id,),
+                    members,
                 )
                 comments = [
                     {

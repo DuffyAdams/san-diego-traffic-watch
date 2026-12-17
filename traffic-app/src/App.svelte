@@ -51,6 +51,7 @@
    * @property {string} [incident_no]
    * @property {string} [timestamp]
    * @property {string[]} [Details]
+   * @property {{ incident_no: string, timestamp: string, type: string, patrol: boolean }[]} [duplicates]
    * @property {string} [description]
    * @property {string} [location]
    * @property {string} [neighborhood]
@@ -1283,8 +1284,9 @@
       for (const post of result.additions) {
         seenCompositeKeys.add(`${post.id}-${post.timestamp}-${post.location}`);
       }
-      if (result.additions.length) {
-        addToast(t("toast.newIncidents", { count: result.additions.length }), "info");
+      const newCount = result.additions.length - result.replaced;
+      if (newCount > 0) {
+        addToast(t("toast.newIncidents", { count: newCount }), "info");
       }
     } catch (err) {
       if (!controller.signal.aborted) console.error("Error checking for updates:", err);

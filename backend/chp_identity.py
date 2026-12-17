@@ -4,7 +4,6 @@ import sqlite3
 
 from .sqlite_utils import sqlite_connection
 from .scrapers import ScraperError
-from .incident_facts import incident_facts
 from .scrapers.chp import CHPSnapshot
 from .logging_utils import safe_print
 
@@ -64,27 +63,4 @@ def resolve_chp_identities(incidents, db_file):
                 raise ScraperError("Duplicate CHP public identity")
             reserved.add(key)
             result.append(incident)
-    # Correlate only a present FSP record with strong source evidence. Preserve
-    # its row/interactions, but hide it from the main feed while its parent exists.
-    native_records = {r.get("NativeID"): r for r in result if r.get("NativeID")}
-    for native, child in native_records.items():
-        child["RelatedIncidentID"] = None
-        if "FSP" not in native:
-            continue
-        matches = []
-        child_facts = incident_facts(child)
-        child_lines = set(child_facts.get("reports_oldest_first", []))
-        for parent_native, parent in native_records.items():
-            if "FSP" in parent_native:
-                continue
-            if parent.get("Location", "").casefold() != child.get("Location", "").casefold():
-                continue
-            parent_facts = incident_facts(parent)
-            explicit = any(native in line for line in parent.get("Details", []))
-            same_details = len(child_lines) >= 2 and child_lines == set(parent_facts.get("reports_oldest_first", []))
-            same_coords = child.get("Latitude") is not None and child.get("Longitude") is not None and all(child.get(k) == parent.get(k) for k in ("Latitude", "Longitude"))
-            if explicit or (same_details and same_coords and child_facts.get("type") == parent_facts.get("type")):
-                matches.append(parent)
-        if len(matches) == 1:
-            child["RelatedIncidentID"] = matches[0]["No."]
     return result

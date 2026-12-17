@@ -14,6 +14,7 @@ from .llm import generate_description
 from .descriptions import incident_description, source_description, usable_description
 from .sqlite_utils import sqlite_connection
 from .description_jobs import init_schema as init_description_schema, sync_job
+from .duplicates import ACTIVE_SQL, attach_duplicates, is_unique_id, merged_details
 
 
 TIMESTAMP_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$")
@@ -25,6 +26,9 @@ INDEX_STATEMENTS = (
     "CREATE INDEX IF NOT EXISTS idx_incidents_source_stats "
     "ON incidents(source, timestamp, related_incident, active, type, location)",
     "CREATE INDEX IF NOT EXISTS idx_incidents_active ON incidents(active)",
+    # Only the few linked rows, for reading a merged incident.
+    "CREATE INDEX IF NOT EXISTS idx_incidents_related "
+    "ON incidents(related_incident, related_date) WHERE related_incident IS NOT NULL",
     "CREATE INDEX IF NOT EXISTS idx_incidents_date ON incidents(date)",
     "CREATE INDEX IF NOT EXISTS idx_incidents_no_date ON incidents(incident_no, date)",
     "CREATE INDEX IF NOT EXISTS idx_incidents_source_active "
@@ -156,8 +160,11 @@ def init_db(db_file=None):
             "native_id": "TEXT", "raw_type": "TEXT", "area": "TEXT",
             "details_stale": "INTEGER DEFAULT 0", "description_origin": "TEXT DEFAULT 'legacy'",
             "missing_polls": "INTEGER DEFAULT 0", "related_incident": "TEXT",
+            "related_date": "TEXT",
         }.items():
             _add_column(cur, "incidents", name, definition)
+        # Links made before related_date existed always joined records of one day.
+        cur.execute("UPDATE incidents SET related_date=date WHERE related_incident IS NOT NULL AND related_date IS NULL")
         init_description_schema(conn)
         cur.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_incidents_native ON incidents(source, native_id) WHERE native_id IS NOT NULL")
         cur.execute("""CREATE TABLE IF NOT EXISTS incident_source_events (
@@ -221,7 +228,7 @@ PUBLIC_FIELDS = (
     "incident_no", "date", "timestamp", "city", "neighborhood", "location",
     "location_desc", "type", "description", "description_origin", "latitude",
     "longitude", "geocode_precision", "map_filename", "likes", "active", "source",
-    "severity", "comments", "Details", "liked_by_user",
+    "severity", "comments", "Details", "liked_by_user", "duplicates",
 )
 
 
@@ -249,7 +256,7 @@ def read_incidents(
         if locations:
             _in(conditions, params, "location", locations)
         if active_only:
-            conditions.append("active = 1")
+            conditions.append(ACTIVE_SQL)
         if date_filter in ("day", "daily"):
             conditions.append("date = ?")
             params.append(pst_date_str())
@@ -276,6 +283,7 @@ def read_incidents(
                 incident["description_origin"] = "source"
 
         if incidents:
+            attach_duplicates(conn, incidents)
             _attach_comments(cur, incidents)
             _attach_user_like_state(cur, incidents, device_uuid)
 
@@ -288,9 +296,21 @@ def _in(conditions, params, column, values):
     params.extend(values)
 
 
+def _member_ids(incident):
+    """The incident's own number plus those of the records merged into it.
+
+    Old short CHP numbers repeat every day, so a merged one could bring in
+    reactions that belong to another day's incident.
+    """
+    return [incident["incident_no"], *(
+        duplicate["incident_no"] for duplicate in incident.get("duplicates") or ()
+        if is_unique_id(duplicate["incident_no"])
+    )]
+
+
 def _attach_comments(cur, incidents):
     """Join comments onto each incident dict in-place."""
-    incident_nos = [inc["incident_no"] for inc in incidents]
+    incident_nos = [number for inc in incidents for number in _member_ids(inc)]
     placeholders = ",".join("?" for _ in incident_nos)
     cur.execute(
         f"SELECT incident_no, username, comment, timestamp "
@@ -303,11 +323,15 @@ def _attach_comments(cur, incidents):
             {"username": row[1] or "Anonymous", "comment": row[2], "timestamp": row[3]}
         )
     for inc in incidents:
-        inc["comments"] = by_incident.get(inc["incident_no"], [])
+        inc["comments"] = sorted(
+            (comment for number in _member_ids(inc) for comment in by_incident.get(number, [])),
+            key=lambda comment: comment["timestamp"] or "",
+        )
         try:
             inc["Details"] = json.loads(inc["details"]) if inc["details"] else []
         except (json.JSONDecodeError, TypeError):
             inc["Details"] = []
+        inc["Details"] = merged_details(inc["Details"], inc.pop("_linked_details", []))
 
 
 def _attach_user_like_state(cur, incidents, device_uuid):
@@ -315,7 +339,7 @@ def _attach_user_like_state(cur, incidents, device_uuid):
     liked_incidents = set()
 
     if device_uuid:
-        incident_nos = [inc["incident_no"] for inc in incidents]
+        incident_nos = [number for inc in incidents for number in _member_ids(inc)]
         placeholders = ",".join("?" for _ in incident_nos)
         cur.execute(
             f"SELECT incident_no FROM likes WHERE device_uuid = ? "
@@ -325,7 +349,7 @@ def _attach_user_like_state(cur, incidents, device_uuid):
         liked_incidents = {row[0] for row in cur.fetchall()}
 
     for inc in incidents:
-        inc["liked_by_user"] = inc["incident_no"] in liked_incidents
+        inc["liked_by_user"] = any(number in liked_incidents for number in _member_ids(inc))
 
 
 def with_user_like_state(incidents, device_uuid):
@@ -522,8 +546,6 @@ def save_or_update_incident(
                     "details_stale": int(details_unavailable),
                     "missing_polls": 0,
                 }
-                if "RelatedIncidentID" in data:
-                    mutable_values["related_incident"] = data["RelatedIncidentID"]
                 for column, value in mutable_values.items():
                     if value != existing_data.get(column):
                         updates.append(f"{column} = ?")
@@ -591,10 +613,10 @@ def save_or_update_incident(
                         pst_timestamp_str() if active_status else None,
                     ),
                 )
-                conn.execute("""UPDATE incidents SET native_id=?, raw_type=?, area=?, details_stale=?, related_incident=?, description_origin='source'
+                conn.execute("""UPDATE incidents SET native_id=?, raw_type=?, area=?, details_stale=?, description_origin='source'
                     WHERE incident_no=? AND date=?""",
                     (data.get("NativeID"), data.get("RawType") or data.get("Type", ""), data.get("Area", ""),
-                     int(details_unavailable), data.get("RelatedIncidentID"), str(incident_no), date))
+                     int(details_unavailable), str(incident_no), date))
                 _sync_source_and_job(conn, str(incident_no), date, data)
                 conn.commit()
                 incident_revision.bump()

@@ -50,6 +50,8 @@ export function buildPostFromIncident(incident, existingPost = {}) {
     likeStatus: existingPost.likeStatus ?? "idle",
     active: Boolean(incident.active),
     severity: incident.severity ?? null,
+    // Other dispatch records of the same event, merged into this one.
+    duplicates: Array.isArray(incident.duplicates) ? incident.duplicates : [],
     likedByUser:
       typeof incident.liked_by_user === "boolean"
         ? incident.liked_by_user
@@ -62,6 +64,8 @@ export function reconcileIncidents(posts, incidents) {
   const byKey = new Map(posts.map((post, index) => [post.compositeId, index]));
   const merged = [...posts];
   const additions = [];
+  const absorbed = new Set();
+  let replaced = 0;
   let changed = false;
 
   for (const incident of incidents) {
@@ -69,7 +73,16 @@ export function reconcileIncidents(posts, incidents) {
     const key = `${incident.incident_no}-${formatDateKey(incident.timestamp)}`;
     const index = byKey.get(key);
     const previous = index === undefined ? undefined : merged[index];
-    const next = buildPostFromIncident(incident, previous);
+    // A card already on screen can turn out to repeat this incident. Drop it, and
+    // let the incident that takes its place keep an open conversation or draft.
+    let predecessor;
+    for (const duplicate of incident.duplicates ?? []) {
+      const duplicateIndex = byKey.get(`${duplicate.incident_no}-${formatDateKey(duplicate.timestamp)}`);
+      if (duplicateIndex === undefined || duplicateIndex === index) continue;
+      absorbed.add(merged[duplicateIndex].compositeId);
+      predecessor ??= merged[duplicateIndex];
+    }
+    const next = buildPostFromIncident(incident, previous ?? predecessor);
     // An older poll must not undo an optimistic like while its write is pending.
     if (previous?.likeStatus === "pending") {
       next.likes = previous.likes;
@@ -79,6 +92,7 @@ export function reconcileIncidents(posts, incidents) {
       byKey.set(key, merged.length);
       merged.push(next);
       additions.push(next);
+      if (predecessor) replaced += 1;
       changed = true;
     } else if (Object.keys(next).some((field) =>
       Array.isArray(next[field])
@@ -89,7 +103,11 @@ export function reconcileIncidents(posts, incidents) {
       changed = true;
     }
   }
-  if (!changed) return { posts, additions };
+  if (!changed && !absorbed.size) return { posts, additions, replaced };
   if (additions.length) merged.sort((a, b) => timestampValue(b.timestamp) - timestampValue(a.timestamp));
-  return { posts: merged, additions };
+  return {
+    posts: absorbed.size ? merged.filter((post) => !absorbed.has(post.compositeId)) : merged,
+    additions,
+    replaced,
+  };
 }

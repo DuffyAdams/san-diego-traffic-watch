@@ -97,6 +97,10 @@ const messages = {
       pause: "Pause headlines",
       play: "Play headlines",
     },
+    merged: {
+      patrol: "Also logged by Freeway Service Patrol",
+      count: ({ count }) => `Combined from ${formatNumber(count)} dispatch records`,
+    },
     sigAlert: {
       explanation: "Lanes blocked 30+ minutes",
     },

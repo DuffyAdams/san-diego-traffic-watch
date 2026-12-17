@@ -1,6 +1,7 @@
 <script>
     // Severity, description and dispatch notes, shared by the card and list views.
     import ChevronDown from "lucide-svelte/icons/chevron-down";
+    import Layers from "lucide-svelte/icons/layers-2";
     import { animateHeight } from "../../utils/animateHeight.js";
     import { slide } from "../../utils/motion.js";
     import { highlightFuzzy, truncateDescription } from "../../utils/helpers.js";
@@ -13,6 +14,10 @@
     let showDispatchDetails = false;
 
     $: severity = post.severity >= 1 && post.severity <= 5 ? post.severity : null;
+    $: duplicates = post.duplicates ?? [];
+    $: mergedNote = duplicates.length === 1 && duplicates[0].patrol
+        ? t("merged.patrol")
+        : duplicates.length ? t("merged.count", { count: duplicates.length + 1 }) : "";
     $: description = post.showFullDescription ? post.description : truncateDescription(post.description);
 </script>
 
@@ -43,6 +48,10 @@
         {/if}
     </div>
 </div>
+
+{#if mergedNote}
+    <p class="merged-note"><Layers size={14} aria-hidden="true" />{mergedNote}</p>
+{/if}
 
 {#if post.details?.length > 0}
     <div class="dispatch-details">
@@ -95,6 +104,18 @@
         font-weight: 800;
         line-height: 1;
     }
+
+    .merged-note {
+        display: flex;
+        align-items: flex-start;
+        gap: 7px;
+        margin: 8px 0 0;
+        color: var(--text-muted);
+        font-size: 0.8125rem;
+        line-height: 1.35;
+    }
+
+    .merged-note > :global(svg) { flex: none; margin-top: 2px; }
 
     .description { display: flow-root; color: var(--text-dark); }
     .description-text { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }

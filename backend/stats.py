@@ -4,6 +4,7 @@ from datetime import timedelta
 
 from dateutil.relativedelta import relativedelta
 
+from .duplicates import ACTIVE_SQL
 from .runtime_metrics import get_runtime_metrics
 from .sqlite_utils import sqlite_connection
 
@@ -84,7 +85,7 @@ def build_incident_stats_payload(
             ],
         )
 
-        query, params = make_query("SELECT COUNT(*) FROM incidents", "active = 1")
+        query, params = make_query("SELECT COUNT(*) FROM incidents", ACTIVE_SQL)
         cur.execute(query, params)
         events_active = cur.fetchone()[0]
 
