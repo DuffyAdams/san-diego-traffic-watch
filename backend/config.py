@@ -152,6 +152,7 @@ ALLOWED_ORIGINS = [
 ]
 API_DEFAULT_RATE_LIMIT = os.environ.get("API_DEFAULT_RATE_LIMIT", "300 per minute")
 API_READ_RATE_LIMIT    = os.environ.get("API_READ_RATE_LIMIT", "120 per minute")
+API_ROUTE_RATE_LIMIT   = os.environ.get("API_ROUTE_RATE_LIMIT", "30 per minute")
 API_WRITE_RATE_LIMIT   = os.environ.get("API_WRITE_RATE_LIMIT", "20 per minute")
 _default_trust_proxy = os.environ.get("TRAFFIC_APP_HOST", "127.0.0.1") in {
     "127.0.0.1",

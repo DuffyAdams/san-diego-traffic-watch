@@ -1,7 +1,9 @@
 <script>
     import { onMount, mount, tick, unmount } from "svelte";
 
+    import { commuteHeaders } from "../../utils/commute.js";
     import IncidentMarker from "./IncidentMarker.svelte";
+    import Route from "lucide-svelte/icons/route";
     import { loadMapLibraries, PMTILES_URL } from "../../utils/mapRuntime.js";
     import { formatTimeOnly, formatTimestamp } from "../../utils/helpers.js";
     import { formatIncidentType, incidentArea, sourceColor } from "../../utils/incidentAppearance.js";
@@ -15,8 +17,57 @@
     // MapTab fetches its own complete dataset.
     export let isVisible = false;
     export let darkMode = true;
+    /** @type {import("../../utils/commute.js").Commute | null} */
+    export let commute = null;
+    export let onToggleCommute = () => {};
 
     $: if (map) applyMapTheme(map, darkMode);
+
+    // ── Commute ─────────────────────────────────────────────────────────
+    // While it is on, the map draws the route and lists only what is on it.
+    $: route = commute?.on ? commute : null;
+    $: if (map && mapStatus === "ready") drawRoute(route, darkMode);
+    $: if (map && mapStatus === "ready" && isVisible) frameRoute(route);
+    $: refetchFor(route);
+
+    let framedLine = null;
+    let listedRoute = null;
+
+    function drawRoute(shown, dark) {
+        const data = { type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: shown?.line ?? [] } };
+        const source = map.getSource("commute");
+        if (source) {
+            source.setData(data);
+        } else {
+            map.addSource("commute", { type: "geojson", data });
+            const shape = { type: "line", source: "commute", layout: { "line-cap": "round", "line-join": "round" } };
+            const width = (low, high) => ["interpolate", ["linear"], ["zoom"], 9, low, 15, high];
+            map.addLayer({ ...shape, id: "commute_casing", paint: { "line-width": width(7, 14) } }, "road_label_highway");
+            map.addLayer({ ...shape, id: "commute_line", paint: { "line-width": width(4, 9) } }, "road_label_highway");
+        }
+        map.setPaintProperty("commute_casing", "line-color", dark ? "#0b2a4d" : "#ffffff");
+        map.setPaintProperty("commute_line", "line-color", dark ? "#409cff" : "#0a6fe0");
+    }
+
+    /** Bring a newly shown route into view, unless an incident was asked for. */
+    function frameRoute(shown) {
+        const line = shown?.line ?? null;
+        if (line === framedLine) return;
+        framedLine = line;
+        if (!line?.length || $activeMarkerId) return;
+        const bounds = line.reduce((box, point) => box.extend(point), new maplibregl.LngLatBounds(line[0], line[0]));
+        map.resize();
+        map.fitBounds(bounds, { padding: { top: 76, bottom: 48, left: 48, right: 64 }, maxZoom: 14, duration: motionDuration(600) });
+    }
+
+    function refetchFor(shown) {
+        if (shown === listedRoute) return;
+        listedRoute = shown;
+        incidentsController?.abort();
+        incidentsController = undefined;
+        allIncidents = [];
+        fetchAllIncidents();
+    }
     let allIncidents = [];
     let activeIncidents = [];
     // "Show on map" also works for incidents the map does not list (cleared, or
@@ -181,7 +232,10 @@
         const controller = new AbortController();
         incidentsController = controller;
         try {
-            const res = await fetch("/api/incidents?limit=150&active_only=true", { signal: controller.signal });
+            const res = await fetch("/api/incidents?limit=150&active_only=true", {
+                signal: controller.signal,
+                headers: commuteHeaders(route),
+            });
             if (!res.ok) return;
             const data = await res.json();
             if (controller.signal.aborted || isDestroyed || !Array.isArray(data)) return;
@@ -1057,6 +1111,12 @@
                     {label}
                 </button>
             {/each}
+            {#if commute}
+                <button class="filter-btn" class:active={commute.on} aria-pressed={commute.on} on:click={onToggleCommute} type="button">
+                    <Route size={15} aria-hidden="true" />
+                    {t("commute.mapToggle")}
+                </button>
+            {/if}
         </div>
     </div>
 
@@ -1085,7 +1145,7 @@
                 </button>
             {/each}
             {#if activeIncidents.length === 0}
-                <div class="empty-log">No active incidents</div>
+                <div class="empty-log">{route ? "Nothing active on your route" : "No active incidents"}</div>
             {/if}
         </div>
     </div>
@@ -1176,6 +1236,8 @@
 
     .filter-btn::after { content: ""; position: absolute; inset: -4px 0; }
     .filter-btn.active { color: var(--text-main); }
+
+    .filter-btn.active > :global(svg) { color: var(--accent-primary); }
 
     .filter-dot {
         width: 9px;

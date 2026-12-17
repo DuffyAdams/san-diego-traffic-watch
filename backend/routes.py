@@ -17,10 +17,11 @@ from flask import abort, jsonify, request, send_from_directory
 
 from .config import (
     app, DB_FILE, TARGET_DIR, COOKIE_NAME, COOKIE_MAX_AGE, COOKIE_SECURE, db_lock,
-    API_READ_RATE_LIMIT, API_WRITE_RATE_LIMIT, TRUST_PROXY_HEADERS,
+    API_READ_RATE_LIMIT, API_ROUTE_RATE_LIMIT, API_WRITE_RATE_LIMIT, TRUST_PROXY_HEADERS,
     HTTP_TIMEOUT_SECONDS, env_number, now_pst, pst_timestamp_str,
 )
 from .api_support import BoundedTTLCache, KeyedLockPool, RateLimiter, incident_revision
+from .commute import route_map
 from .db import read_incidents, with_user_like_state
 from .duplicates import ACTIVE_SQL, member_ids
 from .logging_utils import safe_print
@@ -41,6 +42,7 @@ MAX_FILTER_VALUES = 25
 MAX_FILTER_LENGTH = 80
 MAX_COMMENT_LENGTH = 500
 MAX_USERNAME_LENGTH = 40
+MAX_PLACE_LENGTH = 100
 # The revision in the key retires changed feeds at once; this only bounds memory.
 READ_CACHE_TTL = 60
 STATS_CACHE_TTL = 45
@@ -346,6 +348,84 @@ def _scrape_health_status(scrape_freshness_seconds):
 
 
 # ---------------------------------------------------------------------------
+# Commutes
+# ---------------------------------------------------------------------------
+# Addresses travel in request bodies and one header, never in URLs, so they do
+# not reach access logs. Nothing here stores them.
+
+_planned = BoundedTTLCache(RESPONSE_CACHE_MAX_ENTRIES)
+
+
+def _plan_commute(start, end):
+    key = (start, end)
+    routes = _planned.get(key)
+    if routes is None:
+        _enforce_rate_limit("route", API_ROUTE_RATE_LIMIT)
+        routes = route_map.plan(start, end)
+        _planned.set(key, routes, 24 * 60 * 60)
+    return routes
+
+
+def _parse_point(value):
+    try:
+        lat, lon = (round(float(axis), 5) for axis in value)
+    except (TypeError, ValueError):
+        abort(400, description="Invalid place")
+    if not (32.4 <= lat <= 33.6 and -117.7 <= lon <= -116.0):
+        abort(400, description="Place is outside San Diego County")
+    return lat, lon
+
+
+def _commute_route():
+    """Read ``X-Commute: lat,lon;lat,lon;I-805 N|SR-52 W`` as (cache key, route).
+
+    The last part names the chosen route's main roads, which still finds it after
+    the road map is rebuilt.
+    """
+    header = request.headers.get("X-Commute")
+    if not header:
+        return None, None
+    parts = header.split(";")
+    if len(parts) != 3:
+        abort(400, description="Invalid commute")
+    start, end = (_parse_point(part.split(",")) for part in parts[:2])
+    routes = _plan_commute(start, end)
+    if not routes:
+        abort(400, description="No route between these places")
+    choice = next((i for i, route in enumerate(routes) if "|".join(route.main_roads) == parts[2]), 0)
+    return (start, end, choice), routes[choice]
+
+
+@app.route("/api/places", methods=["POST"])
+def find_places():
+    """Suggest San Diego County places for what has been typed so far."""
+    _enforce_rate_limit("places", API_READ_RATE_LIMIT)
+    body = request.get_json(silent=True)
+    text = body.get("text") if isinstance(body, dict) else None
+    if not isinstance(text, str) or len(text) > MAX_PLACE_LENGTH:
+        abort(400, description="Invalid place")
+    return jsonify(route_map.suggest(text))
+
+
+@app.route("/api/commute", methods=["POST"])
+def get_commute():
+    """Return the ways to drive between two points, as [lon, lat] lines for the map."""
+    _enforce_rate_limit("read", API_READ_RATE_LIMIT)
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        abort(400, description="Invalid commute")
+    start, end = (_parse_point(body.get(side)) for side in ("from", "to"))
+    return jsonify([
+        {
+            "roads": route.main_roads,
+            "miles": round(route.meters / 1609.34, 1),
+            "line": [[lon, lat] for lat, lon in route.line],
+        }
+        for route in _plan_commute(start, end)
+    ])
+
+
+# ---------------------------------------------------------------------------
 # Incident list & stats
 # ---------------------------------------------------------------------------
 
@@ -363,13 +443,15 @@ def get_incidents():
     active_only = request.args.get("active_only", "false").lower() == "true"
     date_filter = _get_date_filter()
 
-    cache_key = _cache_key("incidents", INCIDENT_CACHE_ARGS, incident_revision.value)
+    commute, route = _commute_route()
+
+    cache_key = _cache_key("incidents", INCIDENT_CACHE_ARGS, incident_revision.value, commute)
     incidents = _get_cached_response(cache_key)
     if incidents is None:
         incidents = read_incidents(
             limit=limit, cursor=cursor, incident_types=incident_types,
             locations=locations, sources=sources, active_only=active_only,
-            date_filter=date_filter, device_uuid=None,
+            date_filter=date_filter, device_uuid=None, route=route,
         )
         _set_cached_response(cache_key, incidents, READ_CACHE_TTL)
 
@@ -378,6 +460,7 @@ def get_incidents():
     response = jsonify(incidents)
     # Clients poll this feed; an unchanged one costs a 304 instead of a full body.
     response.headers["Cache-Control"] = "private, no-cache"
+    response.vary.add("X-Commute")
     response.add_etag()
     response.make_conditional(request)
     return _finalize_api_response(response, device_uuid, "incidents")

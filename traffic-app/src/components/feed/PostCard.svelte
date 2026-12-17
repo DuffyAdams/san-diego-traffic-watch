@@ -184,8 +184,8 @@
         box-shadow: var(--shadow-sm);
     }
 
-    /* Short cards grow so the open conversation has room. */
-    .comments-open { min-height: 400px; }
+    /* The back of the card keeps one comfortable size, however long the front is. */
+    .comments-open { min-height: 400px; max-height: 480px; }
 
     .post-content, .post-body { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 

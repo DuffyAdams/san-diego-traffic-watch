@@ -31,6 +31,11 @@ export default defineConfig(({ mode, command, isPreview }) => {
     define: {
       "import.meta.env.VITE_MOCK_DATA": JSON.stringify(useMocks),
     },
+    esbuild: {
+      // MapLibre starts its worker from its own source text. Rewriting class
+      // fields moves a helper out of that text, and GeoJSON layers then fail.
+      supported: { "class-field": true, "class-static-field": true },
+    },
     build: {
       // MapLibre is already lazy-loaded into its own chunk; its renderer is
       // intentionally larger than Vite's generic warning threshold.

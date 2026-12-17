@@ -543,7 +543,36 @@ export function seedIncidents() {
     .sort(compareIncidentsDescending);
 }
 
-export function filterIncidents(incidents, query) {
+export const COMMUTE_PLACES = [
+  { name: "Pacific Beach", area: "", lat: 32.79984, lon: -117.23504 },
+  { name: "Downtown San Diego", area: "San Diego", lat: 32.7157, lon: -117.1611 },
+  { name: "Petco Park", area: "San Diego", lat: 32.70739, lon: -117.15708 },
+  { name: "1200 Main St", area: "Ramona 92065", lat: 33.04028, lon: -116.87172 },
+  { name: "1200 E Main St", area: "El Cajon 92019", lat: 32.79492, lon: -116.94013 },
+];
+
+/** Two made-up but plausible ways to drive, in either direction. */
+export function commuteRoutes(from, to) {
+  const way = from[0] > to[0] ? "S" : "N";
+  if (from.join() === to.join()) return [];
+  const line = (...middle) => [from, ...(way === "S" ? middle : middle.reverse()), to].map(([lat, lon]) => [lon, lat]);
+  return [
+    { roads: [`I-5 ${way}`], miles: 8.5, line: line([32.765, -117.205], [32.7169, -117.1538]) },
+    { roads: [`SR-163 ${way}`], miles: 10.2, line: line([32.7696, -117.1532], [32.73, -117.155]) },
+  ];
+}
+
+/** Keep the last day's road incidents beside the route the header names. */
+function onCommute(incidents, header) {
+  const [from, to, roads] = header.split(";");
+  const routes = commuteRoutes(from.split(",").map(Number), to.split(",").map(Number));
+  const { line } = routes.find((route) => route.roads.join("|") === roads) ?? routes[0];
+  return filterByDate(incidents, "day").filter(({ type, latitude, longitude }) =>
+    !/police|medical|rescue/i.test(type) &&
+    line.some(([lon, lat]) => Math.hypot(lat - latitude, lon - longitude) < 0.012));
+}
+
+export function filterIncidents(incidents, query, commute) {
   const limit = Number(query.get("limit") || "20");
   const cursor = query.get("cursor");
   const types = query.getAll("type");
@@ -551,7 +580,7 @@ export function filterIncidents(incidents, query) {
   const sources = query.getAll("source");
   const activeOnly = query.get("active_only") === "true";
 
-  let filtered = [...incidents];
+  let filtered = commute ? onCommute(incidents, commute) : [...incidents];
 
   if (types.length > 0) {
     filtered = filtered.filter((incident) => types.includes(incident.type));

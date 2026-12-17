@@ -66,11 +66,21 @@
             <ChevronDown size={16} aria-hidden="true" />
         </button>
         {#if showDispatchDetails}
-            <ul transition:slide={{ duration: 200 }}>
-                {#each post.details as detail}
-                    <li>{detail}</li>
-                {/each}
-            </ul>
+            <!-- A long log scrolls in place, so opening it never stretches the card. -->
+            <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+            <div
+                class="dispatch-log"
+                role="region"
+                aria-label={t("actions.dispatchDetails")}
+                tabindex="0"
+                transition:slide={{ duration: 200 }}
+            >
+                <ul>
+                    {#each post.details as detail}
+                        <li>{detail}</li>
+                    {/each}
+                </ul>
+            </div>
         {/if}
     </div>
 {/if}
@@ -140,12 +150,20 @@
     .dispatch-toggle :global(svg) { transition: transform 0.2s ease; }
     .dispatch-toggle.open :global(svg) { transform: rotate(180deg); }
 
+    .dispatch-log {
+        max-height: 176px;
+        overflow-y: auto;
+        scrollbar-width: thin;
+        border-radius: var(--radius-sm);
+        background: var(--bg-surface-elevated);
+    }
+
+    .dispatch-log:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: -2px; }
+
     ul {
         list-style: none;
         margin: 0;
         padding: 0 12px;
-        border-radius: var(--radius-sm);
-        background: var(--bg-surface-elevated);
         color: var(--text-dark);
         font-size: 0.875rem;
     }

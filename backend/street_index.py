@@ -148,6 +148,53 @@ class StreetIndex:
             ).fetchall()
         return [_Segment(row) for row in rows]
 
+    # What people type is rarely a whole name, so these return every reading of it.
+
+    def streets_like(self, text, limit=12):
+        """Return the street names that ``text`` is, or is the beginning of."""
+        key = street_key(text)
+        if len(key) < 2:
+            return []
+        with closing(sqlite3.connect(f"file:{self.path}?mode=ro&immutable=1", uri=True)) as conn:
+            rows = conn.execute(
+                " UNION ".join(["SELECT key FROM street WHERE key >= ? AND key < ?"] * 5),
+                [bound for side in ("", "N ", "S ", "E ", "W ") for bound in (side + key, side + key + "~")],
+            ).fetchall()
+        # The exact name first, then the shortest completions.
+        found = [name for (name,) in rows if name not in _UNMAPPED]
+        bare = {name: re.sub(r"^[NSEW] (?=\S+ \S)", "", name) for name in found}
+        return sorted(found, key=lambda name: (bare[name] != key, len(bare[name]), name))[:limit]
+
+    def addresses(self, number, street):
+        """Return {ZIP code: point} for a house number, one per town that has it."""
+        best = {}
+        for seg in self._street(street):
+            gap = max(seg.low - number, number - seg.high, 0)
+            if not seg.high or gap > NUMBER_GAP:
+                continue
+            for area in {seg.left_zip, seg.right_zip} - {0, None}:
+                if area not in best or gap < best[area][0]:
+                    best[area] = (gap, seg.at(min(max(number, seg.low), seg.high)))
+        exact = {area: point for area, (gap, point) in best.items() if gap == 0}
+        return exact or {area: point for area, (_, point) in best.items()}
+
+    def corners(self, first, second):
+        """Return {ZIP code: point} for each place where two streets meet."""
+        found = {}
+        for point, segments in self._corners(self._street(first), self._street(second)):
+            found.setdefault(segments[0].left_zip or segments[0].right_zip, point)
+        return found
+
+    def stretches(self, street):
+        """Return {ZIP code: point} near the middle of a street in each town it crosses."""
+        towns = {}
+        for seg in self._street(street):
+            towns.setdefault(seg.left_zip or seg.right_zip, []).append(seg.middle)
+        return {
+            area: min(points, key=lambda point: meters(point, _middle(points)))
+            for area, points in towns.items() if area
+        }
+
     def _segments(self, name, any_side=False):
         """Return a street's segments; ``any_side`` adds "N MAIN ST" to "MAIN ST"."""
         key = street_key(name)

@@ -20,6 +20,7 @@ The repository has three main pieces:
 - Runs continuous scrape cycles every 15 seconds and marks stale incidents inactive when they fall out of source feeds.
 - Stores incidents, likes, comments, geocoding cache entries, and API analytics events in SQLite with WAL mode enabled.
 - Places incidents without coordinates on the official SanGIS road map, which ships with the app and needs no network call; the few it cannot place fall back to a cached Nominatim lookup.
+- Filters traffic to a visitor's own commute. Places and routes come from a local copy of the county's road network, so addresses are never sent to a mapping service, put in a URL or stored on the server.
 - Generates incident summaries with GLM Flash through OpenRouter; traffic-impact severity uses conservative source-backed rules.
 - Supports per-device likes and up to two comments per incident using a persistent UUID cookie.
 - Serves incident statistics, operational dashboard metrics, and health checks over JSON endpoints.
@@ -45,6 +46,7 @@ The current dark-mode UI is shown below using deterministic local incident data.
 - Database: SQLite file at `traffic_data.db`
 - SQLite lifecycle: deterministic commit, rollback, and connection cleanup in [backend/sqlite_utils.py](backend/sqlite_utils.py)
 - Geocoding: local road map in [backend/street_index.py](backend/street_index.py), then cached Nominatim lookups in [backend/geocoding.py](backend/geocoding.py)
+- Commutes: place search, routing and incident matching in [backend/commute.py](backend/commute.py)
 - CHP-only LLM summaries: OpenRouter-backed client in [backend/llm.py](backend/llm.py); SDPD, SDFD, and SDSO use local source descriptions.
 
 ## CHP collection and AI descriptions
@@ -204,6 +206,7 @@ Operational helper scripts live in [scripts](scripts):
 - `python3 -m scripts.restore_db`: restore the newest backup
 - `python3 -m scripts.restore_db backups/traffic_data_<timestamp>.db`: restore a specific backup
 - `python3 -m scripts.build_street_index`: rebuild `backend/data/streets.db` from the public-domain [SanGIS road centerlines](https://data.sandiego.gov/datasets/gis-roads-all/); run it a few times a year to pick up new streets
+- `python3 -m scripts.build_route_map`: rebuild `backend/data/routes.db` (road network and place names for commutes) from the same road centerlines and SanGIS place layers; run it along with the street index
 - `python3 -m scripts.catchup_geocoding`: backfill coordinates for older incidents that still need geocoding
 - `python3 -m scripts.add_mock_data`: seed historical mock incidents for dashboard or UI testing
 - `python3 -m scripts.update_db`: normalize older incident type values in the database

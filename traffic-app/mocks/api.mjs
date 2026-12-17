@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { URL } from "node:url";
 import {
+  COMMUTE_PLACES,
   buildStats,
+  commuteRoutes,
   filterIncidents,
   seedIncidents,
 } from "./data.mjs";
@@ -21,7 +23,7 @@ function sendJson(res, statusCode, payload, cookieValue) {
     "Content-Type": "application/json",
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Methods": "GET,POST,DELETE,OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type",
+    "Access-Control-Allow-Headers": "Content-Type, X-Commute",
   };
   if (cookieValue) {
     headers["Set-Cookie"] = `${COOKIE_NAME}=${cookieValue}; Path=/; HttpOnly; SameSite=Lax`;
@@ -110,11 +112,24 @@ export function createMockApiHandler() {
     }
 
     if (req.method === "GET" && url.pathname === "/api/incidents") {
-      const incidents = filterIncidents(state.incidents, url.searchParams).map((incident) => ({
+      const incidents = filterIncidents(state.incidents, url.searchParams, req.headers["x-commute"]).map((incident) => ({
         ...incident,
         liked_by_user: state.likesByIncident.get(incident.incident_no)?.has(cookieValue) ?? false,
       }));
       return sendJson(res, 200, incidents, cookieValue);
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/places") {
+      const { text = "" } = await readBody(req);
+      const words = text.toLowerCase().split(/[\s,]+/).filter(Boolean);
+      const matches = COMMUTE_PLACES.filter(({ name, area }) =>
+        words.every((word) => `${name} ${area}`.toLowerCase().includes(word)));
+      return sendJson(res, 200, matches, cookieValue);
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/commute") {
+      const { from, to } = await readBody(req);
+      return sendJson(res, 200, commuteRoutes(from, to), cookieValue);
     }
 
     if (req.method === "GET" && url.pathname === "/api/incident_stats") {
