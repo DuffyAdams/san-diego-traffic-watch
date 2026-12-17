@@ -265,21 +265,48 @@ def parse_chp_xml(content):
 
 
 def scrape_chp_xml():
+    # Some intermediary caches serve a stale, truncated 200 indefinitely. Retry
+    # validation failures once with a distinct URL, never accept partial XML.
+    try:
+        return _fetch_chp_xml()
+    except ScraperError as exc:
+        safe_print(f"CHP XML validation failed; retrying uncached: {exc}")
+        return _fetch_chp_xml(bypass_cache=True)
+
+
+def _validate_xml_freshness(modified):
+    try:
+        age = (now_pst() - parsedate_to_datetime(modified)).total_seconds()
+    except (ValueError, TypeError):
+        raise ScraperError("Invalid CHP freshness header")
+    if age > 300:
+        raise ScraperError("CHP XML response is stale")
+
+
+def _fetch_chp_xml(bypass_cache=False):
     global _xml_cached, _validators
-    response = _session.get(CHP_XML_URL, headers={"Accept": "*/*", "User-Agent": HEADERS["User-Agent"], **_validators}, timeout=HTTP_TIMEOUT_SECONDS)
+    headers = {"Accept": "*/*", "User-Agent": HEADERS["User-Agent"]}
+    options = {}
+    if bypass_cache:
+        headers.update({"Cache-Control": "no-cache", "Pragma": "no-cache"})
+        options["params"] = {"_chp_refresh": str(time.time_ns())}
+    else:
+        headers.update(_validators)
+    response = _session.get(CHP_XML_URL, headers=headers, timeout=HTTP_TIMEOUT_SECONDS, **options)
     if response.status_code == 304:
         if _xml_cached is None:
             raise ScraperError("CHP returned 304 without a cached XML snapshot")
+        # A 304 validates the cache entry, not its age. Check the timestamp
+        # belonging to the cached representation, not a new response header.
+        modified = _validators.get("If-Modified-Since")
+        if bypass_cache or not modified:
+            raise ScraperError("CHP 304 cache freshness cannot be verified")
+        _validate_xml_freshness(modified)
         return copy.deepcopy(_xml_cached)
     response.raise_for_status()
     modified = response.headers.get("Last-Modified")
     if modified:
-        try:
-            age = (now_pst() - parsedate_to_datetime(modified)).total_seconds()
-        except (ValueError, TypeError):
-            raise ScraperError("Invalid CHP freshness header")
-        if age > 300:
-            raise ScraperError("CHP XML response is stale")
+        _validate_xml_freshness(modified)
     records = parse_chp_xml(response.content)
     _validators = {}
     if response.headers.get("ETag"):
@@ -313,7 +340,7 @@ def scrape_chp_incidents():
             except Exception as exc:
                 if not CHP_HTML_FALLBACK:
                     raise ScraperError(f"CHP XML failed: {type(exc).__name__}") from exc
-                safe_print(f"CHP XML unavailable; trying HTML: {type(exc).__name__}")
+                safe_print(f"CHP XML unavailable; trying HTML: {type(exc).__name__}: {exc}")
                 records = scrape_chp_html()
         _cached = copy.deepcopy(records)
         _last_poll = now

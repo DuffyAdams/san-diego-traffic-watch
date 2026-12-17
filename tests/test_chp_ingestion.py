@@ -75,10 +75,47 @@ class CHPParsingTests(unittest.TestCase):
         self.assertFalse(result.fresh)
         scrape.assert_not_called()
 
+    def test_stale_or_truncated_xml_retries_once_with_cache_bypass(self):
+        for bad in (Mock(status_code=200, headers={}, content=FIXTURE[:-10]),
+                    Mock(status_code=200, headers={'Last-Modified': 'Thu, 24 Sep 2026 12:00:00 GMT'}, content=FIXTURE)):
+            good = Mock(status_code=200, headers={}, content=FIXTURE)
+            with self.subTest(bad=bad), patch.object(chp._session, 'get', side_effect=[bad, good]) as get:
+                records = chp.scrape_chp_xml()
+                self.assertEqual(records[0]['NativeID'], '260923BC0007')
+                self.assertEqual(get.call_count, 2)
+                self.assertIn('params', get.call_args.kwargs)
+                self.assertNotIn('If-None-Match', get.call_args.kwargs['headers'])
+
+    def test_stale_conditional_304_retries_uncached_instead_of_reusing_snapshot(self):
+        stale = 'Thu, 24 Sep 2026 12:00:00 GMT'
+        not_modified = Mock(status_code=304, headers={'Last-Modified': stale})
+        fresh = Mock(status_code=200, headers={}, content=FIXTURE)
+        with patch.object(chp, '_xml_cached', [{'No.': 'old'}]), patch.object(chp, '_validators', {'If-Modified-Since': stale}), patch.object(chp._session, 'get', side_effect=[not_modified, fresh]) as get:
+            records = chp.scrape_chp_xml()
+            self.assertEqual(records[0]['NativeID'], '260923BC0007')
+            self.assertEqual(get.call_count, 2)
+            self.assertIn('params', get.call_args.kwargs)
+
+    def test_304_without_cached_freshness_retries_and_rejects_another_304(self):
+        response = Mock(status_code=304, headers={})
+        with patch.object(chp, '_xml_cached', [{'No.': 'saved'}]), patch.object(chp, '_validators', {'If-None-Match': 'saved'}), patch.object(chp._session, 'get', return_value=response) as get:
+            with self.assertRaises(ScraperError):
+                chp.scrape_chp_xml()
+            self.assertEqual(get.call_count, 2)
+            self.assertEqual(chp._xml_cached, [{'No.': 'saved'}])
+            self.assertEqual(chp._validators, {'If-None-Match': 'saved'})
+
     def test_conditional_get_keeps_xml_cache_separate_from_html(self):
-        response = Mock(status_code=304)
-        with patch.object(chp, '_xml_cached', [{'No.': 'xml'}]), patch.object(chp, '_cached', [{'No.': 'html'}]), patch.object(chp._session, 'get', return_value=response):
+        from email.utils import format_datetime
+        modified = format_datetime(chp.now_pst())
+        response = Mock(status_code=304, headers={})
+        with patch.object(chp, '_validators', {'If-Modified-Since': modified}), patch.object(chp, '_xml_cached', [{'No.': 'xml'}]), patch.object(chp, '_cached', [{'No.': 'html'}]), patch.object(chp._session, 'get', return_value=response):
             self.assertEqual(chp.scrape_chp_xml(), [{'No.': 'xml'}])
+
+    def test_fallback_logs_concrete_xml_failure(self):
+        with patch.object(chp, '_cached', None), patch.object(chp, 'CHP_COLLECTOR', 'xml'), patch.object(chp, 'CHP_HTML_FALLBACK', True), patch.object(chp, 'scrape_chp_xml', side_effect=ScraperError('CHP XML response is stale')), patch.object(chp, 'scrape_chp_html', return_value=[]), patch.object(chp, 'safe_print') as log:
+            chp.scrape_chp_incidents()
+        self.assertIn('CHP XML response is stale', str(log.call_args))
 
     def test_xml_failure_uses_html_only_when_enabled(self):
         with patch.object(chp, '_cached', None), patch.object(chp, 'CHP_COLLECTOR', 'xml'), patch.object(chp, 'CHP_HTML_FALLBACK', True), patch.object(chp, 'scrape_chp_xml', side_effect=ScraperError('bad')), patch.object(chp, 'scrape_chp_html', return_value=[]) as html:
@@ -138,6 +175,55 @@ class CHPIdentityTests(unittest.TestCase):
             db.save_or_update_incident({**self.record, 'NativeID': None, 'Location': 'Other road'}, generate_description_on_insert=False)
         with self.assertRaises(ScraperError):
             resolve_chp_identities([self.record], self.path)
+
+    def test_html_collision_uses_location_and_start_time_not_suffix_alone(self):
+        mapped = resolve_chp_identities([self.record], self.path)[0]
+        fsp = {**self.record, 'NativeID': '260923BCFSP0007', 'No.': '260923BCFSP0007',
+               'Location': 'Other road', 'Timestamp': '2026-09-23 08:15:00'}
+        with patch.object(db, 'DB_FILE', self.path):
+            for row in (mapped, fsp):
+                db.save_or_update_incident(row, generate_description_on_insert=False)
+        html = {**self.record, 'NativeID': None}
+        self.assertEqual(resolve_chp_identities([html], self.path)[0]['No.'], mapped['No.'])
+
+    def test_html_wrong_singleton_is_quarantined_without_blocking_good_rows(self):
+        mapped = resolve_chp_identities([self.record], self.path)[0]
+        with patch.object(db, 'DB_FILE', self.path):
+            db.save_or_update_incident(mapped, generate_description_on_insert=False)
+        wrong = {**self.record, 'NativeID': None, 'Location': 'Other road',
+                 'Timestamp': '2026-09-23 15:33:00'}
+        good = {**self.record, 'NativeID': None, 'No.': '9999'}
+        result = resolve_chp_identities([wrong, good], self.path)
+        self.assertEqual([r['No.'] for r in result], ['9999'])
+        self.assertFalse(result.complete)
+
+    def test_html_fsp_never_reuses_regular_id_even_with_identical_facts(self):
+        mapped = resolve_chp_identities([self.record], self.path)[0]
+        with patch.object(db, 'DB_FILE', self.path):
+            db.save_or_update_incident(mapped, generate_description_on_insert=False)
+        html = {**self.record, 'NativeID': None, 'Area': 'South FSP'}
+        result = resolve_chp_identities([html], self.path)
+        self.assertEqual(result, [])
+        self.assertFalse(result.complete)
+
+    def test_genuinely_ambiguous_html_record_remains_quarantined(self):
+        mapped = resolve_chp_identities([self.record], self.path)[0]
+        fsp = {**mapped, 'NativeID': '260923BCFSP0007', 'No.': '260923BCFSP0007'}
+        with patch.object(db, 'DB_FILE', self.path):
+            for row in (mapped, fsp):
+                db.save_or_update_incident(row, generate_description_on_insert=False)
+        result = resolve_chp_identities([{**self.record, 'NativeID': None, 'Area': ''}], self.path)
+        self.assertEqual(result, [])
+        self.assertFalse(result.complete)
+
+    def test_xml_retry_is_bounded_and_does_not_replace_valid_cache(self):
+        bad = Mock(status_code=200, headers={}, content=FIXTURE[:-10])
+        with patch.object(chp, '_xml_cached', [{'No.': 'saved'}]), patch.object(chp, '_validators', {'If-None-Match': 'saved'}), patch.object(chp._session, 'get', return_value=bad) as get:
+            with self.assertRaises(ScraperError):
+                chp.scrape_chp_xml()
+            self.assertEqual(get.call_count, 2)
+            self.assertEqual(chp._xml_cached, [{'No.': 'saved'}])
+            self.assertEqual(chp._validators, {'If-None-Match': 'saved'})
 
     def test_html_fallback_reuses_mapped_native_public_id(self):
         mapped = resolve_chp_identities([self.record], self.path)[0]

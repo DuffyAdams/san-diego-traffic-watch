@@ -191,6 +191,7 @@ def run_monitor_cycle(scrapers=None):
     all_incidents = []
     successful_sources = set()
     cached_sources = set()
+    incomplete_sources = set()
 
     with ThreadPoolExecutor(max_workers=max(1, len(scrapers))) as executor:
         futures = {executor.submit(scraper): source for source, scraper in scrapers.items()}
@@ -208,6 +209,8 @@ def run_monitor_cycle(scrapers=None):
                     incident.setdefault("Source", source)
                 if source == "CHP":
                     incidents = resolve_chp_identities(incidents, DB_FILE)
+                if not getattr(incidents, "complete", True):
+                    incomplete_sources.add(source)
                 all_incidents.extend(incidents)
                 successful_sources.add(source)
                 safe_print(f"{source}: {len(incidents)} incidents fetched")
@@ -258,7 +261,7 @@ def run_monitor_cycle(scrapers=None):
     else:
         safe_print("All successful source feeds are currently empty.")
 
-    for source in failed_processing_sources:
+    for source in failed_processing_sources | incomplete_sources:
         active_ids_by_source.pop(source, None)
 
     _mark_inactive(active_ids_by_source)

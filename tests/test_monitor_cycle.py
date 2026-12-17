@@ -70,6 +70,16 @@ class MonitorCycleTests(unittest.TestCase):
         result[0]['Latitude'] = 32.7
         self.assertNotIn('Latitude', cached[0])
 
+    def test_incomplete_chp_snapshot_updates_good_rows_without_disappearances(self):
+        good = {'No.': 'NEW', 'Date': '2026-09-23', 'Source': 'CHP'}
+        with patch.object(monitor, 'process_and_save_incident', return_value='NEW') as process:
+            for _ in range(2):
+                monitor.run_monitor_cycle({'CHP': lambda: CHPSnapshot([good], complete=False)})
+        self.assertEqual(process.call_count, 2)
+        self.assertEqual(self.active()['CHP-1'], 1)
+        with sqlite_connection(self.path) as conn:
+            self.assertEqual(conn.execute("SELECT missing_polls FROM incidents WHERE incident_no='CHP-1'").fetchone()[0], 0)
+
     def test_processing_failure_preserves_source_active_records(self):
         with patch.object(monitor, 'process_and_save_incident', return_value=None):
             for _ in range(2):

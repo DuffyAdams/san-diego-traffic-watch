@@ -5,10 +5,13 @@ import sqlite3
 from .sqlite_utils import sqlite_connection
 from .scrapers import ScraperError
 from .incident_facts import incident_facts
+from .scrapers.chp import CHPSnapshot
+from .logging_utils import safe_print
 
 
 def resolve_chp_identities(incidents, db_file):
-    result = []
+    result = CHPSnapshot([], fresh=getattr(incidents, "fresh", True),
+                         complete=getattr(incidents, "complete", True))
     reserved = set()
     with sqlite_connection(db_file, row_factory=sqlite3.Row) as conn:
         for original in incidents:
@@ -17,12 +20,22 @@ def resolve_chp_identities(incidents, db_file):
             date = incident.get("Date")
             legacy = str(incident.get("No.", ""))
             if not native:
-                # HTML fallback retains existing short IDs. Refuse ambiguity if a
-                # previous collision caused multiple native records with that suffix.
-                matches = conn.execute("SELECT incident_no FROM incidents WHERE source='CHP' AND date=? AND (incident_no=? OR native_id LIKE ?)",
-                                       (date, legacy, '%' + legacy)).fetchall()
-                if len(matches) > 1:
-                    raise ScraperError("Ambiguous CHP HTML identity; keeping last valid source state")
+                # BC and BCFSP reuse short numbers. A suffix is only a candidate,
+                # even when there is just one stored row: require source facts.
+                candidates = conn.execute("SELECT incident_no, native_id, location, timestamp FROM incidents WHERE source='CHP' AND date=? AND (incident_no=? OR native_id LIKE ?)",
+                                          (date, legacy, '%' + legacy)).fetchall()
+                area = (incident.get('Area') or '').upper()
+                matches = [row for row in candidates
+                           if (row['location'] or '').casefold().split() == (incident.get('Location') or '').casefold().split()
+                           and (row['timestamp'] or '')[:16] == (incident.get('Timestamp') or '')[:16]
+                           and (not area or not row['native_id']
+                                or ('FSP' in area) == ('FSP' in row['native_id']))]
+                if candidates and len(matches) != 1:
+                    # Keep other good rows flowing but do not infer disappearances
+                    # from this incomplete snapshot or invent a replacement ID.
+                    result.complete = False
+                    safe_print(f"CHP HTML identity quarantined: {legacy} on {date}; {len(candidates)} candidates, {len(matches)} fact matches")
+                    continue
                 if matches:
                     incident["No."] = matches[0]["incident_no"]
             else:

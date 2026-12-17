@@ -14,6 +14,7 @@ class SourceSnapshot(list):
     decides which incidents have disappeared from the feed.
     """
 
-    def __init__(self, records, fresh=True):
+    def __init__(self, records, fresh=True, complete=True):
         super().__init__(records)
         self.fresh = fresh
+        self.complete = complete
