@@ -1,14 +1,7 @@
 <script>
     import { onMount, createEventDispatcher } from "svelte";
-    import { slide } from "../../utils/motion.js";
-
-    import Calendar from "lucide-svelte/icons/calendar";
-    import Clock from "lucide-svelte/icons/clock";
-    import Zap from "lucide-svelte/icons/zap";
-    import BarChart3 from "lucide-svelte/icons/bar-chart-3";
-    import MapPin from "lucide-svelte/icons/map-pin";
-    import X from "lucide-svelte/icons/x";
-    import IncidentIcon from "../shared/IncidentIcon.svelte";
+    import { fade } from "../../utils/motion.js";
+    import { formatIncidentType } from "../../utils/incidentAppearance.js";
     import { formatDateTime, formatNumber, t } from "../../utils/i18n.js";
 
     import { classifyActivity } from "../../utils/activityStatus.js";
@@ -87,10 +80,10 @@
         hasData: Array.isArray(hourlyData) && hourlyData.length > 0,
     });
     $: statusColor = {
-        highActivity: "#ef4444",
-        elevatedIncidents: "#f59e0b",
+        highActivity: "var(--error-color)",
+        elevatedIncidents: "var(--accent-warning)",
         lightIncidents: "var(--text-muted)",
-        nominal: "#10b981",
+        nominal: "var(--accent-success)",
     }[activityStatus] || "var(--text-muted)";
     // Update currentTime every minute
     onMount(() => {
@@ -184,22 +177,18 @@
     <div class="top-row">
         <div class="stats-grid">
             <div class="stat-card">
-                <div class="stat-icon"><Calendar size={24} /></div>
                 <div class="stat-value">{formatNumber(eventsToday)}</div>
                 <div class="stat-label">{t("diagnostics.today")}</div>
             </div>
             <div class="stat-card">
-                <div class="stat-icon"><Clock size={24} /></div>
                 <div class="stat-value">{formatNumber(eventsLastHour)}</div>
                 <div class="stat-label">{t("diagnostics.lastHour")}</div>
             </div>
             <div class="stat-card">
-                <div class="stat-icon"><Zap size={24} /></div>
                 <div class="stat-value">{formatNumber(eventsActive)}</div>
                 <div class="stat-label">{t("diagnostics.active")}</div>
             </div>
             <div class="stat-card">
-                <div class="stat-icon"><BarChart3 size={24} /></div>
                 <div class="stat-value">{formatNumber(totalIncidents)}</div>
                 <div class="stat-label">{t("diagnostics.total")}</div>
             </div>
@@ -210,21 +199,29 @@
                 <button
                     class="time-button"
                     class:active={timeFilter === "day"}
+                    aria-pressed={timeFilter === "day"}
+                    type="button"
                     on:click={() => setTimeFilter("day")}>{t("diagnostics.oneDay")}</button
                 >
                 <button
                     class="time-button"
                     class:active={timeFilter === "week"}
+                    aria-pressed={timeFilter === "week"}
+                    type="button"
                     on:click={() => setTimeFilter("week")}>{t("diagnostics.week")}</button
                 >
                 <button
                     class="time-button"
                     class:active={timeFilter === "month"}
+                    aria-pressed={timeFilter === "month"}
+                    type="button"
                     on:click={() => setTimeFilter("month")}>{t("diagnostics.month")}</button
                 >
                 <button
                     class="time-button"
                     class:active={timeFilter === "year"}
+                    aria-pressed={timeFilter === "year"}
+                    type="button"
                     on:click={() => setTimeFilter("year")}>{t("diagnostics.year")}</button
                 >
             </div>
@@ -234,12 +231,11 @@
     <!-- Activity Chart -->
     <div class="activity-chart-section" class:pending aria-busy={pending}>
         <div class="activity-header">
-            <span class="section-title">{sectionTitle}</span>
+            <h3>{sectionTitle}</h3>
             {#if period === "day"}
-                <div class="status-indicator" role="status">
-                    <span class="status-dot" style="background-color: {statusColor};"></span>
-                    <span class="status-text" style="color: {statusColor};"
-                        >{t(`status.${activityStatus}`)}</span>
+                <div class="status-indicator" role="status" style="color: {statusColor};">
+                    <span class="status-dot"></span>
+                    <span>{t(`status.${activityStatus}`)}</span>
                 </div>
             {/if}
         </div>
@@ -280,14 +276,12 @@
                                     class:spike={period === "day" && activityStatus === "highActivity" && i === chartData.length - 1}
                                     style="height: {(value / yMax) * 100}%"
                                 >
-                                    {#if period === "day" && activityStatus === "highActivity" && i === chartData.length - 1}
-                                        <div class="spike-glow"></div>
-                                        <div class="spike-halo"></div>
-                                    {/if}
                                     {#if hoveredIndex === i}
                                         <div
                                             class="chart-tooltip"
-                                            transition:slide={{ duration: 150 }}
+                                            class:align-start={i < chartData.length / 4}
+                                            class:align-end={i >= chartData.length * 0.75}
+                                            transition:fade={{ duration: 100 }}
                                         >
                                             <div class="tooltip-title">
                                                 {chartLabels[i]}
@@ -342,17 +336,15 @@
     <div class="incident-breakdown-grid">
         <div class="breakdown-card">
             <div class="breakdown-header">
-                <div class="breakdown-title-section">
-                    <span class="breakdown-icon"><BarChart3 size={18} /></span>
-                    <span class="breakdown-title">{t("diagnostics.byType")}</span>
-                </div>
+                <h3>{t("diagnostics.byType")}</h3>
                 {#if selectedTypes.size > 0}
                     <button
                         class="reset-button"
                         on:click={resetTypeFilters}
-                        title={t("actions.resetTypeFilters")}
+                        type="button"
+                        aria-label={t("actions.resetTypeFilters")}
                     >
-                        <X size={14} />
+                        {t("actions.reset")}
                     </button>
                 {/if}
             </div>
@@ -360,37 +352,31 @@
                 {#each typeEntries as [type, count]}
                     <button
                         class="breakdown-item"
+                        type="button"
                         class:selected={selectedTypes.has(type)}
+                        aria-pressed={selectedTypes.has(type)}
                         on:click={() => filterByType(type)}
                     >
-                        <span class="breakdown-icon">
-                            <IncidentIcon {type} />
+                        <span class="breakdown-text">
+                            <span class="breakdown-name">{formatIncidentType(type)}</span>
+                            <span class="breakdown-count">{formatNumber(count)}</span>
                         </span>
-                        <span
-                            class="breakdown-count-bar"
-                            style="width: {(count / maxTypeCount) * 100}%"
-                        ></span>
-                        <div class="breakdown-text">
-                            <span class="breakdown-name">{type}</span>
-                            <span class="breakdown-count">{count}</span>
-                        </div>
+                        <span class="breakdown-track"><span class="breakdown-count-bar" style="width: {(count / maxTypeCount) * 100}%"></span></span>
                     </button>
                 {/each}
             </div>
         </div>
         <div class="breakdown-card">
             <div class="breakdown-header">
-                <div class="breakdown-title-section">
-                    <span class="breakdown-icon"><MapPin size={18} /></span>
-                    <span class="breakdown-title">{t("diagnostics.topLocations")}</span>
-                </div>
+                <h3>{t("diagnostics.topLocations")}</h3>
                 {#if selectedLocations.size > 0}
                     <button
                         class="reset-button"
                         on:click={resetLocationFilters}
-                        title={t("actions.resetLocationFilters")}
+                        type="button"
+                        aria-label={t("actions.resetLocationFilters")}
                     >
-                        <X size={14} />
+                        {t("actions.reset")}
                     </button>
                 {/if}
             </div>
@@ -398,17 +384,16 @@
                 {#each locationEntries as [location, count]}
                     <button
                         class="breakdown-item"
+                        type="button"
                         class:selected={selectedLocations.has(location)}
+                        aria-pressed={selectedLocations.has(location)}
                         on:click={() => filterByLocation(location)}
                     >
-                        <div
-                            class="breakdown-count-bar"
-                            style="width: {(count / maxLocationCount) * 100}%"
-                        ></div>
-                        <div class="breakdown-text">
+                        <span class="breakdown-text">
                             <span class="breakdown-name">{location}</span>
-                            <span class="breakdown-count">{count}</span>
-                        </div>
+                            <span class="breakdown-count">{formatNumber(count)}</span>
+                        </span>
+                        <span class="breakdown-track"><span class="breakdown-count-bar" style="width: {(count / maxLocationCount) * 100}%"></span></span>
                     </button>
                 {/each}
             </div>
@@ -417,799 +402,196 @@
 </div>
 
 <style>
-    .activity-chart-section {
-        transition: opacity 0.15s ease;
-    }
-
-    /* Dim only when a response is slow; fast responses never flash. */
-    .activity-chart-section.pending {
-        opacity: 0.55;
-        transition: opacity 0.2s ease 0.15s;
-    }
-
-    /* Keep the expanded panel as one surface, separated by spacing and rules. */
     .event-counters {
-        display: flex;
-        flex-direction: column;
-        gap: 0.8rem;
-        padding: 1rem 1.15rem 1.15rem;
-        border-top: 1px solid var(--border-color);
-        color: var(--text-main);
+        display: grid;
+        gap: 20px 32px;
+        margin-top: 20px;
+        padding: 20px;
+        border-radius: var(--radius-lg);
+        background: var(--bg-surface);
+        box-shadow: var(--shadow-sm);
     }
+
+    h3 { margin: 0; font-size: 1.0625rem; font-weight: 600; }
 
     .top-row {
         display: flex;
-        gap: 0.8rem;
-        align-items: stretch;
-    }
-
-    .stats-grid {
-        display: grid;
-        grid-template-columns: repeat(4, minmax(0, 1fr));
-        gap: 0;
-        flex: 1;
-    }
-
-    .stat-card {
-        background: transparent;
-        border: 0;
-        border-radius: 0;
-        text-align: left;
-        padding: 0.6rem 0.7rem;
-        display: grid;
-        grid-template-columns: 28px minmax(0, 1fr);
-        grid-template-rows: auto auto;
-        column-gap: 0.55rem;
-        align-content: center;
         align-items: center;
-        min-height: 56px;
-        transition: transform .3s var(--ease-out), border-color .2s, background .2s;
+        justify-content: space-between;
+        gap: 24px;
     }
 
-    .stat-card + .stat-card { border-left: 1px solid var(--border-color); }
-
-    .stat-icon {
-        grid-row: 1 / 3;
-        color: var(--accent-primary);
-    }
-
-    .stat-icon :global(svg) {
-        width: 20px;
-        height: 20px;
-    }
+    .stats-grid { display: grid; grid-template-columns: repeat(4, auto); gap: 40px; }
+    .stat-card { display: flex; flex-direction: column; min-width: 0; }
 
     .stat-value {
-        font-size: 1.45rem;
-        font-weight: 760;
-        letter-spacing: -.04em;
-        line-height: 1;
-        color: var(--text-main);
+        font-size: 1.625rem;
+        font-weight: 700;
+        line-height: 1.2;
+        letter-spacing: -0.02em;
+        font-variant-numeric: tabular-nums;
     }
 
-    .stat-label {
-        font-size: 0.75rem;
-        font-weight: 500;
-        opacity: 0.7;
-        letter-spacing: -0.01em;
-        line-height: 1.1;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-    }
-
-    .time-period-section {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        padding: 0.55rem 0.65rem;
-        background: transparent;
-        border: 0;
-        min-width: 270px;
-        gap: 0.35rem;
-    }
+    .stat-label { color: var(--text-muted); font-size: 0.8125rem; white-space: nowrap; }
 
     .section-label {
-        font-size: 0.72rem;
-        font-weight: 600;
-        opacity: 0.8;
-        letter-spacing: -0.01em;
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
     }
 
-    .time-buttons {
-        display: flex;
-        gap: 0.25rem;
-        background: var(--bg-surface-elevated);
-        padding: 0.2rem;
-        border-radius: 11px;
-        corner-shape: squircle;
-        border: 1px solid var(--border-color);
-    }
+    .time-buttons { display: flex; gap: 2px; padding: 2px; border-radius: 10px; background: var(--fill); }
 
     .time-button {
-        padding: 0.35rem 0.65rem;
-        background: transparent;
-        border: 1px solid transparent;
-        border-radius: 8px;
-        corner-shape: squircle;
-        color: var(--text-muted);
-        font-size: 0.75rem;
-        font-weight: 650;
-        cursor: pointer;
-        transition: all 0.15s ease;
-    }
-
-    :global(body.dark-mode) .time-button {
-        color: rgba(255, 255, 255, 0.7);
-    }
-
-    .time-button:hover {
-        color: var(--text-main);
-        border-color: rgba(51, 102, 255, 0.3);
-        background: rgba(51, 102, 255, 0.05);
-    }
-
-    :global(body.dark-mode) .time-button:hover {
-        color: #fff;
-        border-color: rgba(51, 102, 255, 0.3);
-        background: rgba(51, 102, 255, 0.05);
-    }
-
-    .time-button.active {
-        background: var(--primary-lightest);
-        color: var(--accent-primary);
-        border-color: color-mix(in srgb, var(--accent-primary) 38%, var(--border-color));
-    }
-
-    .activity-chart-section {
-        padding: 0.9rem 0 0;
-        background: transparent;
+        position: relative;
+        flex: 1 1 0;
+        min-width: 72px;
+        min-height: 32px;
+        padding: 0 10px;
         border: 0;
-        border-top: 1px solid var(--border-color);
-        display: flex;
-        flex-direction: column;
-        gap: 0.5rem;
-    }
-
-    .activity-header {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        flex-wrap: wrap;
-        gap: 0.5rem;
-        border-bottom: 1px solid var(--border-color);
-        padding-bottom: 0.4rem;
-    }
-
-    .section-title {
-        font-size: 0.95rem;
-        font-weight: 720;
+        border-radius: 8px;
+        background: transparent;
         color: var(--text-main);
-    }
-
-    .status-indicator {
-        display: flex;
-        align-items: center;
-        gap: 0.35rem;
-        background: var(--bg-surface-elevated);
-        border: 1px solid var(--border-color);
-        padding: 0.25rem 0.5rem;
-        border-radius: 999px;
-    }
-
-    .status-dot {
-        width: 8px;
-        height: 8px;
-        border-radius: 50%;
-        display: inline-block;
-        box-shadow: 0 0 5px currentColor;
-    }
-
-    .status-text {
-        font-size: 0.68rem;
-        font-weight: bold;
-        letter-spacing: 0.05em;
-        text-transform: uppercase;
-    }
-
-    .custom-chart-container {
-        position: relative;
-        width: 100%;
-        height: 105px;
-        margin-top: 2px;
-        margin-bottom: 22px;
-        display: flex;
-        align-items: flex-end;
-    }
-
-    .chart-legend {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 0.25rem 0.75rem;
-        color: var(--text-muted);
-        font-size: 0.65rem;
-        line-height: 1.3;
-    }
-
-    .chart-legend > span {
-        display: inline-flex;
-        align-items: center;
-        gap: 0.3rem;
-    }
-
-    .legend-swatch {
-        width: 9px;
-        height: 9px;
-        border-radius: 2px;
-        flex-shrink: 0;
-    }
-
-    .current-swatch {
-        background: var(--accent-primary);
-    }
-
-    .previous-swatch,
-    .comparison-bar {
-        background: color-mix(in srgb, var(--accent-primary) 58%, #000);
-        opacity: 0.25;
-    }
-
-    .comparison-bar {
-        position: absolute;
-        bottom: 0;
-        width: 100%;
-        border-radius: 6px 6px 2px 2px;
-        corner-shape: squircle;
-        pointer-events: none;
-        transition: height 0.4s var(--ease-out);
-    }
-
-    .comparison-bar.empty {
-        visibility: hidden;
-    }
-
-    .chart-bars {
-        display: flex;
-        align-items: flex-end;
-        justify-content: space-between;
-        width: 100%;
-        height: 100%;
-        gap: 4px;
-    }
-
-    .bar-wrapper {
-        flex: 1;
-        height: 100%;
-        display: flex;
-        flex-direction: column;
-        justify-content: flex-end;
-        align-items: center;
-        position: relative;
+        font-size: 0.8125rem;
+        font-weight: 500;
+        white-space: nowrap;
         cursor: pointer;
     }
+
+    .time-button::after { content: ""; position: absolute; inset: -6px 0; }
+    .time-button:hover:not(.active) { background: var(--hover-bg); }
+    .time-button.active { background: var(--segment-active); box-shadow: var(--shadow-sm); font-weight: 600; }
+
+    .activity-chart-section { min-width: 0; transition: opacity 0.15s ease; }
+
+    /* Dim only when a response is slow; fast responses never flash. */
+    .activity-chart-section.pending { opacity: 0.55; transition: opacity 0.2s ease 0.15s; }
+
+    .activity-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+
+    .status-indicator { display: flex; align-items: center; gap: 6px; font-size: 0.8125rem; font-weight: 600; }
+    .status-dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+
+    .chart-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 4px; color: var(--text-muted); font-size: 0.75rem; }
+    .chart-legend > span { display: inline-flex; align-items: center; gap: 5px; }
+    .legend-swatch { width: 9px; height: 9px; flex: none; border-radius: 2px; }
+    .current-swatch { background: var(--accent-primary); }
+    .previous-swatch, .comparison-bar { background: color-mix(in srgb, var(--text-muted) 38%, var(--bg-surface)); }
+
+    .custom-chart-container { display: flex; align-items: flex-end; height: 140px; margin: 14px 0 24px; }
+    .chart-bars { display: flex; width: 100%; height: 100%; gap: 4px; }
+
+    .bar-wrapper { position: relative; flex: 1; min-width: 0; height: 100%; }
+    .bar-wrapper:hover { z-index: 10; }
 
     .bar-container {
-        width: 100%;
-        height: 100%;
+        position: relative;
         display: flex;
         align-items: flex-end;
-        position: relative;
-        border-bottom: 2px solid rgba(140, 155, 186, 0.3);
+        height: 100%;
+        border-bottom: 1px solid var(--border-color);
     }
 
-    .bar-wrapper:hover {
-        z-index: 10;
-    }
+    .bar, .comparison-bar { width: 100%; border-radius: 4px 4px 0 0; transition: height 0.35s var(--ease-out); }
+    .comparison-bar { position: absolute; bottom: 0; pointer-events: none; }
+    .comparison-bar.empty { visibility: hidden; }
+    .bar { position: relative; min-height: 2px; background: var(--accent-primary); }
+    .bar.spike { background: var(--error-color); }
+    .bar-wrapper:hover .bar { filter: brightness(1.15); }
 
-    .bar {
-        width: 100%;
-        background-color: var(--accent-primary);
-        border-radius: 6px 6px 2px 2px;
-        corner-shape: squircle;
-        transition:
-            height 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275),
-            background-color 0.3s;
-        position: relative;
-        min-height: 2px;
-    }
+    .x-label-container { position: absolute; top: calc(100% + 6px); left: 50%; }
+    .x-label { position: absolute; transform: translateX(-50%); color: var(--text-muted); font-size: 0.6875rem; white-space: nowrap; }
 
-    .bar:hover {
-        filter: brightness(1.2);
-    }
-
-    /* Spike Red Glow Elements */
-    .bar.spike {
-        background: linear-gradient(
-            180deg,
-            #ef4444 0%,
-            rgba(239, 68, 68, 0.4) 100%
-        );
-        background-color: #ef4444; /* fallback */
-        box-shadow:
-            0 -4px 12px rgba(239, 68, 68, 0.16),
-            0 0 7px rgba(239, 68, 68, 0.12);
-        z-index: 2;
-    }
-
-    .spike-glow {
-        position: absolute;
-        top: -7px;
-        left: -3px;
-        right: -3px;
-        bottom: 0;
-        background: linear-gradient(
-            180deg,
-            rgba(239, 68, 68, 0.3) 0%,
-            rgba(239, 68, 68, 0.08) 48%,
-            transparent 82%
-        );
-        border-radius: 10px 10px 4px 4px;
-        corner-shape: squircle;
-        filter: blur(7px);
-        pointer-events: none;
-        animation: glowPulse 2.8s ease-in-out infinite alternate;
-    }
-
-    .spike-halo {
-        position: absolute;
-        top: -19px;
-        left: -85%;
-        right: -85%;
-        height: 34px;
-        background: radial-gradient(
-            ellipse at center,
-            rgba(239, 68, 68, 0.16) 0%,
-            rgba(239, 68, 68, 0.05) 42%,
-            transparent 72%
-        );
-        filter: blur(5px);
-        pointer-events: none;
-        animation: haloPulse 2.8s ease-in-out infinite alternate;
-    }
-
-    @keyframes glowPulse {
-        0% {
-            opacity: 0.32;
-        }
-        100% {
-            opacity: 0.58;
-        }
-    }
-
-    @keyframes haloPulse {
-        0% {
-            transform: scale(0.94);
-            opacity: 0.28;
-        }
-        100% {
-            transform: scale(1.04);
-            opacity: 0.48;
-        }
-    }
-
-    .x-label-container {
-        height: 20px;
-        margin-top: 8px;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        position: absolute;
-        bottom: -21px;
-    }
-
-    .x-label {
-        font-size: 0.6rem;
-        color: rgba(140, 155, 186, 0.8);
-        font-family: var(--font-mono);
-        white-space: nowrap;
-        position: absolute;
-    }
+    /* Keep the outer labels inside the chart instead of clipping at its edges. */
+    .bar-wrapper:first-child .x-label-container { left: 0; }
+    .bar-wrapper:first-child .x-label { transform: none; }
+    .bar-wrapper:last-child .x-label-container { left: 100%; }
+    .bar-wrapper:last-child .x-label { transform: translateX(-100%); }
 
     .chart-tooltip {
         position: absolute;
-        bottom: 100%;
+        bottom: calc(100% + 8px);
         left: 50%;
-        transform: translateX(-50%);
-        margin-bottom: 8px;
-        background: var(--bg-surface-elevated);
-        border: 1px solid rgba(51, 102, 255, 0.3);
-        padding: 6px 10px;
-        border-radius: 12px;
-        corner-shape: squircle;
         z-index: 10;
-        pointer-events: none;
+        padding: 8px 12px;
+        translate: -50%;
+        border: 1px solid var(--border-color);
+        border-radius: var(--radius-sm);
+        background: var(--bg-surface);
+        box-shadow: var(--shadow-md);
+        font-size: 0.8125rem;
         white-space: nowrap;
-        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+        pointer-events: none;
     }
 
-    .tooltip-title {
-        font-family: var(--font-mono);
-        font-size: 0.7rem;
-        color: var(--accent-primary);
-        margin-bottom: 2px;
-    }
+    .chart-tooltip.align-start { left: 0; translate: 0; }
+    .chart-tooltip.align-end { left: auto; right: 0; translate: 0; }
+    .tooltip-title { color: var(--text-muted); }
+    .tooltip-value { color: var(--text-main); font-weight: 600; font-variant-numeric: tabular-nums; }
 
-    .tooltip-value {
-        font-family: var(--font-mono);
-        font-size: 0.8rem;
-        color: var(--text-main);
-        font-weight: bold;
-    }
+    .no-data-msg { width: 100%; align-self: center; color: var(--text-muted); text-align: center; }
 
-    .no-data-msg {
-        width: 100%;
-        text-align: center;
-        color: var(--text-muted);
-        font-size: 0.9rem;
-        font-style: italic;
-        padding: 2rem 0;
-    }
-
-    .incident-breakdown-grid {
-        display: grid;
-        grid-template-columns: repeat(2, 1fr);
-        gap: 1rem;
-    }
-
-    .breakdown-card {
-        background: transparent;
-        border: 0;
-        padding: 0.9rem 0 0;
-        min-width: 0;
-    }
-
-    .breakdown-header {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 0.45rem;
-        margin-bottom: 0.45rem;
-        padding-bottom: 0.4rem;
-        border-bottom: 1px solid var(--border-color);
-    }
-
-    .breakdown-title-section {
-        display: flex;
-        align-items: center;
-        gap: 0.4rem;
-    }
+    .incident-breakdown-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
+    .breakdown-card { min-width: 0; }
+    .breakdown-header { display: flex; align-items: center; justify-content: space-between; min-height: 28px; margin-bottom: 4px; }
 
     .reset-button {
-        background: var(--bg-surface-elevated);
-        border: 1px solid var(--border-color);
-        color: var(--text-muted);
-        border-radius: 8px;
-        corner-shape: squircle;
-        padding: 5px;
+        position: relative;
+        padding: 0;
+        border: 0;
+        background: transparent;
+        color: var(--accent-primary);
+        font-size: 0.8125rem;
         cursor: pointer;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        transition: all 0.2s ease;
     }
 
-    .reset-button:hover {
-        background: var(--hover-bg);
-        color: var(--text-main);
-        border-color: var(--accent-primary);
-    }
+    .reset-button::after { content: ""; position: absolute; inset: -12px; }
 
-    .breakdown-icon {
-        font-size: 1rem;
-        z-index: 2;
-        width: 20px;
-        height: 20px;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-    }
-
-    .breakdown-title {
-        font-size: 0.82rem;
-        font-weight: 700;
-        letter-spacing: -0.01em;
-    }
-
-    .breakdown-list {
-        display: flex;
-        flex-direction: column;
-        gap: 0.15rem;
-        max-height: 184px;
-        overflow-y: auto;
-        padding-right: 0.25rem;
-        scrollbar-width: none; /* Firefox */
-    }
-
-    .breakdown-list::-webkit-scrollbar {
-        display: none; /* Chrome, Safari, Opera */
-    }
+    .breakdown-list { max-height: 188px; margin-inline: -8px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 
     .breakdown-item {
-        display: flex;
-        align-items: center;
-        position: relative;
-        padding: 0.4rem 0.55rem;
+        display: block;
+        width: 100%;
+        min-height: 44px;
+        padding: 6px 8px;
+        border: 0;
+        border-radius: var(--radius-sm);
         background: transparent;
-        border: none;
-        border-radius: 10px;
-        corner-shape: squircle;
-        cursor: pointer;
-        transition: all 0.2s ease;
-        min-height: 34px;
-        overflow: hidden;
-        color: var(--text-color);
+        color: var(--text-main);
+        font-size: 0.875rem;
         text-align: left;
-        gap: 0.5rem;
+        cursor: pointer;
     }
 
-    :global(body.dark-mode) .breakdown-item { color: var(--text-main); }
+    .breakdown-item:hover { background: var(--hover-bg); }
+    .breakdown-item.selected { background: var(--primary-lightest); color: var(--accent-primary); font-weight: 600; }
+    .breakdown-item:focus-visible { outline-offset: -3px; }
 
-    .breakdown-item:hover {
-        background: var(--hover-bg);
-        transform: translateX(2px);
-    }
+    .breakdown-text { display: flex; justify-content: space-between; gap: 8px; }
+    .breakdown-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .breakdown-count { flex: none; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+    .breakdown-track { display: block; height: 4px; margin-top: 5px; border-radius: 2px; background: var(--fill); }
+    .breakdown-count-bar { display: block; height: 100%; border-radius: 2px; background: var(--accent-primary); transition: width 0.35s var(--ease-out); }
 
-    .breakdown-item.selected {
-        background: var(--primary-lightest);
-        box-shadow: inset 0 0 0 2px var(--primary-color);
-    }
-
-    :global(body.dark-mode) .breakdown-item.selected {
-        background: rgba(66, 153, 225, 0.2);
-        box-shadow: inset 0 0 0 2px var(--primary-light);
-    }
-
-    :global(body.dark-mode) .breakdown-item:hover {
-        background: rgba(255, 255, 255, 0.1);
-    }
-
-    .breakdown-count-bar {
-        position: absolute;
-        left: 0;
-        bottom: 0;
-        height: 2px;
-        background: var(--accent-primary);
-        opacity: .55;
-        border-radius: 0 999px 999px 0;
-        z-index: 0;
-        transition: width 0.5s ease;
-    }
-
-    :global(body.dark-mode) .breakdown-count-bar {
-        background: var(--accent-primary);
-    }
-
-    .breakdown-text {
-        display: flex;
-        flex: 1;
-        align-items: center;
-        justify-content: space-between;
-        z-index: 2;
-        min-width: 0; /* Enable truncation in flex child */
-    }
-
-    .breakdown-name {
-        font-size: 0.82rem;
-        font-weight: 500;
-        color: var(--text-darker);
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        margin-right: 0.5rem;
-    }
-
-    .breakdown-count {
-        font-weight: 600;
-        color: var(--text-muted);
-        padding: 0.08rem 0.4rem;
-        font-size: 0.72rem;
-        z-index: 2;
-    }
-
-    @media (min-width: 1120px) {
-        .event-counters {
-            display: grid;
-            grid-template-columns: minmax(0, 1.45fr) minmax(520px, 1fr);
-            grid-template-areas:
-                "summary summary"
-                "activity breakdown";
-            align-items: stretch;
-        }
-
-        .top-row {
-            grid-area: summary;
-        }
-
-        .activity-chart-section {
-            grid-area: activity;
-        }
-
-        .incident-breakdown-grid {
-            grid-area: breakdown;
-            border-top: 1px solid var(--border-color);
-        }
+    @media (min-width: 1000px) {
+        .event-counters { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); }
+        .top-row { grid-column: 1 / -1; }
     }
 
     @media (max-width: 768px) {
-        .event-counters {
-            padding: 0.65rem;
-            gap: 0.6rem;
-        }
-
-        .top-row {
-            flex-direction: column;
-            gap: 0.4rem;
-        }
-
-        .stats-grid {
-            gap: 0;
-        }
-
-        .stat-card {
-            grid-template-columns: minmax(0, 1fr);
-            justify-items: center;
-            gap: 0.2rem;
-            padding: 0.5rem 0.2rem;
-            min-height: 54px;
-            text-align: center;
-        }
-
-        .stat-icon {
-            display: none;
-        }
-
-        .stat-value {
-            font-size: clamp(1rem, 4.5vw, 1.3rem);
-            overflow-wrap: anywhere;
-        }
-
-        .stat-label {
-            font-size: 0.68rem;
-            max-width: 100%;
-        }
-
-        .time-period-section {
-            min-width: 0;
-            padding: 0;
-            border: 0;
-            background: transparent;
-        }
-
-        /* Keep the group label available to assistive technology. */
-        .section-label {
-            position: absolute;
-            width: 1px;
-            height: 1px;
-            padding: 0;
-            margin: -1px;
-            overflow: hidden;
-            clip-path: inset(50%);
-            white-space: nowrap;
-        }
-
-        .time-buttons {
-            width: 100%;
-            gap: 0.2rem;
-        }
-
-        .time-button {
-            flex: 1 1 0;
-            min-width: 0;
-            min-height: 44px;
-            padding: 0.25rem;
-            font-size: 0.75rem;
-        }
-
-        .activity-chart-section {
-            padding: 0.75rem 0 0;
-            gap: 0.35rem;
-        }
-
-        .activity-header {
-            gap: 0.35rem;
-            padding-bottom: 0;
-            border: 0;
-        }
-
-        .section-title {
-            font-size: 0.85rem;
-        }
-
-        .status-indicator {
-            gap: 0.25rem;
-            padding: 0.2rem 0.35rem;
-        }
-
-        .status-text {
-            font-size: 0.6rem;
-            letter-spacing: 0.01em;
-        }
-
-        .custom-chart-container {
-            height: 72px;
-            margin-bottom: 20px;
-        }
-
-        .chart-bars {
-            gap: 3px;
-        }
-
-        .mobile-hide-label {
-            visibility: hidden;
-        }
-
-        .incident-breakdown-grid {
-            grid-template-columns: repeat(2, minmax(0, 1fr));
-            gap: 0.5rem;
-        }
-
-        .breakdown-card {
-            padding: 0.5rem 0 0;
-        }
-
-        .breakdown-header {
-            min-height: 28px;
-            gap: 0.2rem;
-            padding-bottom: 0.25rem;
-            margin-bottom: 0.3rem;
-        }
-
-        .breakdown-title-section {
-            gap: 0.25rem;
-            min-width: 0;
-        }
-
-        .breakdown-title {
-            font-size: 0.75rem;
-            line-height: 1.2;
-        }
-
-        .breakdown-icon {
-            flex-shrink: 0;
-            width: 16px;
-            height: 16px;
-        }
-
-        .breakdown-list {
-            max-height: 184px;
-            gap: 0.25rem;
-            padding-right: 0;
-            scrollbar-width: thin;
-        }
-
-        .breakdown-list::-webkit-scrollbar {
-            display: block;
-            width: 3px;
-        }
-
-        .breakdown-item {
-            flex-shrink: 0;
-            min-height: 44px;
-            padding: 0.35rem 0.4rem;
-        }
-
-        .breakdown-item > .breakdown-icon {
-            display: none;
-        }
-
-        .breakdown-name {
-            font-size: 0.72rem;
-            line-height: 1.25;
-            white-space: normal;
-            overflow-wrap: anywhere;
-            margin-right: 0.3rem;
-        }
-
-        .breakdown-count {
-            flex-shrink: 0;
-            padding: 0.08rem 0.3rem;
-            font-size: 0.68rem;
-        }
-
-        .reset-button {
-            flex-shrink: 0;
-            min-width: 28px;
-            min-height: 28px;
-        }
+        .event-counters { gap: 16px; margin-top: 16px; padding: 16px; }
+        .top-row { flex-direction: column; align-items: stretch; gap: 14px; }
+        .stats-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+        .stat-value { font-size: 1.375rem; }
+        .stat-label { font-size: 0.75rem; }
+        .time-button { min-width: 0; padding: 0 4px; }
+        .custom-chart-container { height: 96px; }
+        .chart-bars { gap: 2px; }
+        .mobile-hide-label { visibility: hidden; }
+        .incident-breakdown-grid { gap: 16px; }
+        .incident-breakdown-grid h3 { font-size: 0.9375rem; }
     }
 </style>

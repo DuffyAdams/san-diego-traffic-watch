@@ -1,67 +1,55 @@
-/* San Diego Watch — soft, native-feeling interface foundation */
+/* San Diego Watch — system-native interface foundation.
+   Neutral surfaces and the platform font do the work; color is reserved for
+   links, controls and incident meaning. */
 :root {
-  font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, system-ui, "Helvetica Neue", Arial, sans-serif;
   font-synthesis: none;
   color-scheme: dark;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 
   --map-placeholder: #1e2530;
-  --bg-base: #101218;
-  --bg-color: #101218;
-  --bg-surface: #1a1d25;
-  --bg-surface-elevated: #242832;
-  --card-bg: #1a1d25;
-  --secondary-bg: #242832;
-  --comment-bg: #20242d;
-  --hover-bg: rgba(255, 255, 255, 0.075);
-  --overlay-bg: rgba(7, 9, 13, 0.78);
+  --bg-base: #000000;
+  --bg-color: var(--bg-base);
+  --bg-surface: #1c1c1e;
+  --bg-surface-elevated: #2c2c2e;
+  --bg-bar: rgba(22, 22, 24, 0.82);
+  --fill: rgba(120, 120, 128, 0.28);
+  --segment-active: #636366;
+  --hover-bg: rgba(255, 255, 255, 0.07);
 
-  --accent-primary: #78a7ff;
-  --accent-secondary: #ff6577;
-  --accent-success: #4bd78b;
-  --accent-warning: #ffc85c;
-  --primary-color: #78a7ff;
-  --primary-dark: #5b8eec;
-  --primary-light: #a5c4ff;
-  --primary-lightest: rgba(120, 167, 255, 0.13);
-  --button-bg: #78a7ff;
-  --button-hover: #91b7ff;
-  --success-color: #4bd78b;
-  --error-color: #ff7b89;
-  --error-bg: rgba(255, 101, 119, 0.12);
+  --accent-primary: #409cff;
+  --primary-lightest: rgba(64, 156, 255, 0.16);
+  --button-bg: #0a6fe0;
+  --button-hover: #2280ea;
+  --accent-secondary: #ff6961;
+  --accent-success: #30db5b;
+  --accent-warning: #ffb340;
+  --error-color: #ff6961;
 
-  --text-main: #f5f7fb;
-  --text-color: #f5f7fb;
-  --text-muted: #9ba4b5;
-  --text-dark: #c9cfda;
-  --text-darker: #eef1f6;
-  --text-inverse: #0c1018;
-  /* Keep decorative borders layout-neutral; elevation and surface color carry separation. */
-  --border-color: rgba(255, 255, 255, 0.08);
-  --border-focus: rgba(120, 167, 255, 0.72);
-  --border-alert: #ff6577;
-  --shadow-color: rgba(0, 0, 0, 0.35);
-  --avatar-bg: #343947;
+  --text-main: #f5f5f7;
+  --text-dark: #d1d1d6;
+  --text-muted: #a1a1a8;
+  --border-color: rgba(255, 255, 255, 0.12);
+  --border-focus: rgba(64, 156, 255, 0.75);
 
-  --font-pixel: inherit;
-  --font-mono: inherit;
-  --font-body: inherit;
-  --radius-sm: 10px;
-  --radius-md: 14px;
-  --radius-lg: 22px;
-  --radius-xl: 28px;
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.24), 0 2px 4px rgba(0, 0, 0, 0.14);
-  --shadow-md: 0 2px 6px rgba(0, 0, 0, 0.24), 0 6px 14px rgba(0, 0, 0, 0.16);
+  --severity-5: #ff6961;
+  --severity-4: #ffa056;
+  --severity-3: #ffd426;
+  --severity-2: #a1a1a8;
+  --severity-1: #a1a1a8;
+
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-md: 0 8px 28px rgba(0, 0, 0, 0.45);
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
-}
 
-/* Continuous curves need a wider corner area than circular rounding. */
-@supports (corner-shape: squircle) {
-  :root {
-    --radius-sm: 14px;
-    --radius-md: 20px;
-    --radius-lg: 30px;
-    --radius-xl: 36px;
-  }
+  --page-gutter: 24px;
+  --header-height: 56px;
+  /* Space the phone tab bar covers; zero wherever the tabs sit in the header. */
+  --tabbar-height: 0px;
 }
 
 * {
@@ -71,24 +59,20 @@
 html {
   min-width: 320px;
   min-height: 100%;
-  background: var(--bg-base);
-  scroll-behavior: smooth;
 }
 
 body {
   margin: 0;
   min-width: 320px;
   min-height: 100vh;
-  background: radial-gradient(ellipse at 50% -20%, rgba(84, 119, 185, .13), transparent 55%), var(--bg-base);
-  background-attachment: fixed;
+  min-height: 100dvh;
+  /* Set here only, so it reaches the canvas and overscroll matches the theme. */
+  background: var(--bg-base);
   color: var(--text-main);
-  font-family: var(--font-body);
-  font-size: 15px;
-  line-height: 1.5;
-  letter-spacing: -0.01em;
+  font-size: 0.9375rem;
+  line-height: 1.45;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  text-rendering: optimizeLegibility;
 }
 
 button,
@@ -101,6 +85,7 @@ select {
 button,
 a {
   -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
 }
 
 button:focus-visible,
@@ -108,76 +93,83 @@ a:focus-visible,
 input:focus-visible,
 textarea:focus-visible,
 [tabindex]:focus-visible {
-  outline: 3px solid color-mix(in srgb, var(--accent-primary) 55%, transparent);
-  outline-offset: 3px;
+  outline: 3px solid var(--border-focus);
+  outline-offset: 2px;
 }
 
 ::selection {
-  background: rgba(120, 167, 255, 0.3);
-  color: var(--text-main);
+  background: rgba(64, 156, 255, 0.32);
 }
 
-::-webkit-scrollbar {
-  width: 11px;
-  height: 11px;
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
 }
 
-::-webkit-scrollbar-track {
-  background: transparent;
+.search-highlight {
+  background: color-mix(in srgb, var(--accent-warning) 38%, transparent);
+  color: inherit;
+  border-radius: 3px;
 }
 
-::-webkit-scrollbar-thumb {
-  background: rgba(132, 142, 160, 0.38);
-  border: 3px solid transparent;
-  border-radius: 999px;
-  background-clip: padding-box;
-}
+@media (max-width: 650px) {
+  :root {
+    --page-gutter: 16px;
+    --header-height: calc(48px + env(safe-area-inset-top));
+    --tabbar-height: calc(56px + env(safe-area-inset-bottom));
+  }
 
-::-webkit-scrollbar-thumb:hover {
-  background-color: rgba(152, 162, 180, 0.62);
+  /* The page behind a bottom sheet stays put while the sheet scrolls. */
+  html:has(dialog[open]) {
+    overflow: hidden;
+  }
 }
 
 #app {
   width: 100%;
-  min-height: 100vh;
 }
 
 body:not(.dark-mode) {
   color-scheme: light;
   --map-placeholder: #edf0f2;
-  --bg-base: #f3f5f9;
-  --bg-color: #f3f5f9;
+  --bg-base: #f2f2f7;
   --bg-surface: #ffffff;
-  --bg-surface-elevated: #eef1f6;
-  --card-bg: #ffffff;
-  --secondary-bg: #f1f4f8;
-  --comment-bg: #eef2f7;
-  --hover-bg: rgba(28, 39, 58, 0.06);
-  --overlay-bg: rgba(237, 241, 247, 0.76);
-  --accent-primary: #2868d8;
-  --accent-secondary: #d93e57;
-  --accent-success: #16894d;
-  --accent-warning: #bc7710;
-  --primary-color: #2868d8;
-  --primary-dark: #1753bb;
-  --primary-light: #4f82df;
-  --primary-lightest: rgba(40, 104, 216, 0.1);
-  --text-main: #151922;
-  --text-color: #151922;
-  --text-muted: #667085;
-  --text-dark: #40495a;
-  --text-darker: #202633;
-  --text-inverse: #ffffff;
-  --border-color: rgba(35, 50, 75, 0.10);
-  --shadow-color: rgba(41, 54, 76, 0.14);
-  --avatar-bg: #dce2eb;
-  --shadow-sm: 0 1px 2px rgba(38, 49, 67, 0.08), 0 2px 4px rgba(53, 65, 86, 0.06);
-  --shadow-md: 0 2px 6px rgba(44, 57, 80, 0.1), 0 6px 14px rgba(44, 57, 80, 0.08);
-  background: var(--bg-base);
+  --bg-surface-elevated: #f2f2f7;
+  --bg-bar: rgba(250, 250, 252, 0.84);
+  --fill: rgba(118, 118, 128, 0.14);
+  --segment-active: #ffffff;
+  --hover-bg: rgba(0, 0, 0, 0.04);
+  --accent-primary: #005cbb;
+  --primary-lightest: rgba(0, 102, 204, 0.1);
+  --button-bg: #0066cc;
+  --button-hover: #0058b0;
+  --accent-secondary: #c4001a;
+  --accent-success: #1d7a36;
+  --accent-warning: #a85b00;
+  --error-color: #c4001a;
+  --text-main: #1d1d1f;
+  --text-dark: #3a3a3c;
+  --text-muted: #636368;
+  --border-color: rgba(60, 60, 67, 0.16);
+  --border-focus: rgba(0, 102, 204, 0.6);
+  --severity-5: #c4001a;
+  --severity-4: #b23c00;
+  --severity-3: #855600;
+  --severity-2: #636368;
+  --severity-1: #636368;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.06);
+  --shadow-md: 0 8px 28px rgba(0, 0, 0, 0.16);
 }
 
 body.accessibility-mode {
-  font-size: 17px;
+  font-size: 1.0625rem;
   line-height: 1.65;
   --text-muted: #c2c8d3;
   --border-color: rgba(255, 255, 255, 0.24);

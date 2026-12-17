@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { gotoApp, resetMockData } from "../support/test-helpers.js";
+import { gotoApp, resetMockData, searchIncidents } from "../support/test-helpers.js";
 
 test.beforeEach(async ({ request }) => {
   await resetMockData(request);
@@ -8,7 +8,7 @@ test.beforeEach(async ({ request }) => {
 test("shows an empty search state for non-matching queries", async ({ page }) => {
   await gotoApp(page);
 
-  await page.getByPlaceholder("Search incidents...").fill("no-match-expected");
+  await searchIncidents(page, "no-match-expected");
   await expect(page.getByText("No incidents match your search.")).toBeVisible();
   await expect(page.getByText("Try adjusting your query or loading more posts.")).toBeVisible();
 });

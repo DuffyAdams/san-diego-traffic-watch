@@ -26,6 +26,16 @@ function snapshotMap(map) {
   });
 }
 
+// The capture keeps the element's on-screen height even though controls are left
+// out, so take their space off as well instead of ending in a blank band.
+function captureHeight(element) {
+  const removed = element.matches(".post")
+    ? ".incident-actions, .dispatch-details, .more-button"
+    : ".incident-actions";
+  return [...element.querySelectorAll(removed)]
+    .reduce((height, node) => height - node.offsetHeight, element.offsetHeight);
+}
+
 export async function createShareImage(elements, postId) {
   const { toCanvas } = await import("html-to-image");
   const snapshots = [];
@@ -48,17 +58,18 @@ export async function createShareImage(elements, postId) {
     }
 
     const backgroundColor = getComputedStyle(elements[0])
-      .getPropertyValue("--bg-surface").trim() || "#1a1d25";
+      .getPropertyValue("--bg-surface").trim() || "#1c1c1e";
     const captures = [];
     for (const element of elements) {
       captures.push(await toCanvas(element, {
         pixelRatio: 2,
+        height: captureHeight(element),
         backgroundColor,
         // The app uses system fonts; avoid fetching unrelated web stylesheets.
         skipFonts: true,
         style: { transform: "none", animation: "none", opacity: "1" },
         filter: (node) => !node.matches?.(
-          "canvas, .post-actions, .expanded-actions, .comments-overlay, .raw-details-inline-overlay, .raw-details-button, .more-button",
+          "canvas, dialog, .incident-actions, .dispatch-details, .more-button, .row-chevron",
         ),
       }));
     }

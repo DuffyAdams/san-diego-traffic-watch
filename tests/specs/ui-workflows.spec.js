@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { gotoApp, resetMockData } from "../support/test-helpers.js";
+import { gotoApp, resetMockData, searchIncidents } from "../support/test-helpers.js";
 
 test.beforeEach(async ({ request }) => {
   await resetMockData(request);
@@ -13,7 +13,7 @@ test("loads the incident feed and supports source filtering", async ({ page }) =
     page.getByText(
       "Police activity has closed Harbor Drive near the Convention Center.",
     ),
-  ).toBeVisible();
+  ).toHaveCount(0);
 
   const sourceResponse = page.waitForResponse(
     (response) =>
@@ -76,13 +76,10 @@ test("supports diagnostics, search, and comment submission", async ({ page }) =>
   await expect(statsShell).toHaveAttribute("aria-hidden", "false");
   await expect(statsShell.locator(".event-counters")).toBeVisible();
 
-  await page.getByPlaceholder("Search incidents...").fill("North Park");
+  await page.getByRole("button", { name: "Fire", exact: true }).click();
+  await searchIncidents(page, "North Park");
   await expect(page.getByText("Traffic accident with injuries near North Park.")).toBeVisible();
-  await expect(
-    page.getByText(
-      "Police activity has closed Harbor Drive near the Convention Center.",
-    ),
-  ).not.toBeVisible();
+  await expect(page.getByText("Vegetation fire producing smoke near SR-52 and Mast Boulevard.")).toHaveCount(0);
 
   const northParkCard = page.locator(".post").filter({
     hasText: "Traffic accident with injuries near North Park.",
@@ -91,6 +88,6 @@ test("supports diagnostics, search, and comment submission", async ({ page }) =>
   await page.getByPlaceholder("Write a comment...").fill("Detour confirmed.");
   await page.getByRole("button", { name: /send/i }).click();
 
-  await expect(page.getByText("Comment added successfully!")).toBeVisible();
+  await expect(page.getByText("Comment added.")).toBeVisible();
   await expect(page.getByText("Detour confirmed.")).toBeVisible();
 });

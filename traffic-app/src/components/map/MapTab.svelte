@@ -3,9 +3,10 @@
 
     import IncidentMarker from "./IncidentMarker.svelte";
     import { loadMapLibraries, PMTILES_URL } from "../../utils/mapRuntime.js";
-    import { formatTimestamp, formatTime } from "../../utils/helpers.js";
+    import { formatTimeOnly, formatTimestamp } from "../../utils/helpers.js";
+    import { formatIncidentType, incidentArea, sourceColor } from "../../utils/incidentAppearance.js";
     import { activeMarkerId, mapPanTo } from "../../stores/appStore.js";
-    import { t } from "../../utils/i18n.js";
+    import { t, timestampValue } from "../../utils/i18n.js";
     import { fade, motionDuration } from "../../utils/motion.js";
     import { pageVisible } from "../../stores/pageActivity.js";
     import { themedMapStyle, applyMapTheme } from "../../utils/mapTheme.js";
@@ -18,6 +19,9 @@
     $: if (map) applyMapTheme(map, darkMode);
     let allIncidents = [];
     let activeIncidents = [];
+    // "Show on map" also works for incidents the map does not list (cleared, or
+    // past the fetch limit). That one gets its own marker until it is dismissed.
+    let focusedIncident = null;
 
     let mapContainer;
     let map;
@@ -45,6 +49,12 @@
     // two can no longer disagree (which the old pair of booleans allowed).
     const SOURCE_LAYER = { CHP: "traffic", SDPD: "police", SDSO: "police", SDFD: "fire" };
     let enabledLayers = { traffic: true, police: true, fire: true };
+    /** @type {{ layer: "traffic" | "police" | "fire", label: string, sources: string[] }[]} */
+    const LAYER_FILTERS = [
+        { layer: "traffic", label: "Traffic", sources: ["CHP"] },
+        { layer: "police", label: "Police and sheriff", sources: ["SDPD", "SDSO"] },
+        { layer: "fire", label: "Fire", sources: ["SDFD"] },
+    ];
 
     const SAN_DIEGO_BOUNDS = [
         [-117.35, 32.45], // Southwest corner
@@ -69,8 +79,6 @@
     const MIN_ZOOM = 9.2;
     const INCIDENT_FOCUS_MIN_ZOOM = 12.5;
     const INCIDENT_FOCUS_ZOOM = 14;
-    const MAP_PITCH = 48;
-    const MAP_BEARING = -14;
 
     function getIncidentRenderKey(incident) {
         return [
@@ -91,6 +99,7 @@
             incident.type,
             incident.source,
             incident.severity,
+            incident.active,
             incident.details,
         ]);
     }
@@ -262,23 +271,25 @@
 
                 return inc.active;
             })
-            .sort(
-                (a, b) =>
-                    new Date(b.timestamp).getTime() -
-                    new Date(a.timestamp).getTime(),
-            );
+            .sort((a, b) => timestampValue(b.timestamp) - timestampValue(a.timestamp));
 
         // Call updateMarkers whenever activeIncidents changes
         if (map) {
-            updateMarkers(activeIncidents);
+            const listed = !focusedIncident || activeIncidents.some((inc) => inc.id === focusedIncident.id);
+            updateMarkers(listed ? activeIncidents : [...activeIncidents, focusedIncident]);
         }
     }
+
+    $: if (!$activeMarkerId) focusedIncident = null;
 
     // Reactively fly to a specific incident when mapPanTo is set
     $: if (map && $mapPanTo) {
         const panData = $mapPanTo;
         $mapPanTo = null; // Reset early
         $activeMarkerId = panData.id;
+        if (panData.incident) {
+            focusedIncident = { ...panData.incident, renderKey: `focused|${panData.incident.compositeId}` };
+        }
         // The container might just have been unhidden, so wait a tick, resize, then fly
         setTimeout(() => {
             if (map) {
@@ -289,8 +300,6 @@
                 map.flyTo({
                     center: [panData.longitude, panData.latitude],
                     zoom: targetZoom,
-                    pitch: MAP_PITCH,
-                    bearing: MAP_BEARING,
                     duration: motionDuration(1200),
                 });
             }
@@ -853,8 +862,6 @@
                 style: themedMapStyle(style, darkMode),
                 center: [-117.1611, 32.7157], // San Diego coordinates
                 zoom: 10.8,
-                pitch: MAP_PITCH,
-                bearing: MAP_BEARING,
                 minZoom: MIN_ZOOM,
                 maxZoom: 18,
                 maxPitch: 65,
@@ -868,7 +875,7 @@
             map.setTransformConstrain(softConstrain);
             startResizeObserver();
 
-            map.addControl(new maplibregl.NavigationControl(), "top-right");
+            map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), "top-right");
 
             // Add geolocate control to the map
             map.addControl(
@@ -1004,8 +1011,6 @@
             map.flyTo({
                 center: [incident.longitude, incident.latitude],
                 zoom: getIncidentFocusZoom(),
-                pitch: MAP_PITCH,
-                bearing: MAP_BEARING,
                 duration: motionDuration(1200),
             });
             $activeMarkerId = incident.renderKey;
@@ -1037,83 +1042,46 @@
                 <button class="map-retry" type="button" on:click={() => location.reload()}>Reload page</button>
             </div>
         {/if}
-        <div class="map-filters">
-            <button
-                class="filter-btn"
-                class:active={enabledLayers.traffic}
-                aria-pressed={enabledLayers.traffic}
-                on:click={() => toggleLayer("traffic")}
-                type="button"
-            >
-                <span
-                    class="filter-dot"
-                    style="background: {enabledLayers.traffic ? '#ffaa33' : '#555'};"
-                ></span>
-                Traffic
-            </button>
-            <button
-                class="filter-btn"
-                class:active={enabledLayers.police}
-                aria-pressed={enabledLayers.police}
-                on:click={() => toggleLayer("police")}
-                type="button"
-            >
-                <span
-                    class="filter-dot"
-                    style="background: {enabledLayers.police ? 'linear-gradient(135deg, #3366ff 50%, #00ccff 50%)' : '#555'};"
-                ></span>
-                Police / Sheriff
-            </button>
-            <button
-                class="filter-btn"
-                class:active={enabledLayers.fire}
-                aria-pressed={enabledLayers.fire}
-                on:click={() => toggleLayer("fire")}
-                type="button"
-            >
-                <span
-                    class="filter-dot"
-                    style="background: {enabledLayers.fire ? '#ff3333' : '#555'};"
-                ></span>
-                Fire
-            </button>
+        <div class="map-filters" role="group" aria-label="Incident sources on the map">
+            {#each LAYER_FILTERS as { layer, label, sources }}
+                <button
+                    class="filter-btn"
+                    class:active={enabledLayers[layer]}
+                    aria-pressed={enabledLayers[layer]}
+                    on:click={() => toggleLayer(layer)}
+                    type="button"
+                >
+                    {#each sources as source}
+                        <span class="filter-dot" style="--dot-color: {sourceColor(source)}"></span>
+                    {/each}
+                    {label}
+                </button>
+            {/each}
         </div>
     </div>
 
     <div class="incident-log">
         <div class="log-header">
-            <h3>Incident log <span class="log-count">{activeIncidents.length}</span></h3>
+            <h2>Active incidents <span class="log-count">{activeIncidents.length}</span></h2>
         </div>
         <div class="log-list">
             {#each activeIncidents as incident (incident.renderKey)}
                 <button
                     class="log-item"
                     class:selected={$activeMarkerId === incident.id || $activeMarkerId === incident.renderKey}
-                    class:inactive={!incident.active}
                     on:click={() => panToIncident(incident)}
                     type="button"
                     in:fade={{ duration: 200 }}
                 >
-                    <div class="log-item-header">
-                        <span class="log-time"
-                            >{formatTime(incident.timestamp)}</span
-                        >
-                        <span
-                            class="log-source"
-                            style="color: {getSourceColor(incident.source, darkMode)}"
-                        >
-                            {incident.source || "Unknown"}
-                        </span>
-                    </div>
-                    <div class="log-desc">
-                        {incident.type || incident.description.split(" - ")[0]}
-                    </div>
-                    <div class="log-loc">
-                        {incident.neighborhood &&
-                        incident.neighborhood !== "N/A"
-                            ? incident.neighborhood
-                            : incident.location}
-                    </div>
+                    <span class="log-item-header">
+                        <span class="log-desc">{formatIncidentType(incident.type)}</span>
+                        <span class="log-time">{formatTimeOnly(incident.timestamp)}</span>
+                    </span>
+                    <span class="log-loc">{incident.location}</span>
+                    <span class="log-loc">
+                        <span class="log-source" style="color: {getSourceColor(incident.source, darkMode)}">{incident.source || "Unknown"}</span>
+                        {incidentArea(incident)}
+                    </span>
                 </button>
             {/each}
             {#if activeIncidents.length === 0}
@@ -1125,317 +1093,171 @@
 
 <style>
     .map-layout {
-        display: block;
-        height: min(72vh, 760px);
-        min-height: 500px;
-        margin-bottom: 1.25rem;
+        display: flex;
+        gap: 16px;
+        height: calc(100dvh - var(--header-height) - 32px);
+        min-height: 420px;
+        margin-top: 16px;
     }
 
     .map-wrapper {
         position: relative;
-        height: 100%;
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        border-radius: var(--radius-lg);
+        background: var(--map-placeholder);
+        /* Keep marker and control layers below the app's own bars. */
+        isolation: isolate;
     }
 
-    .map-container {
-        width: 100%;
-        height: 100%;
-        min-height: 400px;
-        border-radius: var(--radius-xl);
-        corner-shape: squircle;
-        border: 1px solid var(--border-color);
-        overflow: hidden;
-        position: relative;
-        background: var(--map-placeholder);
-        box-shadow: var(--shadow-md);
-    }
+    .map-container { width: 100%; height: 100%; }
 
     .map-status {
         position: absolute;
         left: 50%;
         top: 50%;
         z-index: 2;
-        max-width: min(420px, calc(100% - 48px));
-        padding: 0.7rem 0.9rem;
+        width: max-content;
+        max-width: min(360px, calc(100% - 48px));
+        padding: 14px 18px;
         transform: translate(-50%, -50%);
-        border: 1px solid rgba(136, 170, 255, 0.22);
-        border-radius: 12px;
-        corner-shape: squircle;
-        color: var(--text-muted);
+        border-radius: var(--radius-md);
         background: var(--bg-surface);
-        box-shadow: var(--shadow-sm);
-        font-size: 0.82rem;
+        color: var(--text-muted);
+        box-shadow: var(--shadow-md);
+        font-size: 0.9375rem;
         text-align: center;
         pointer-events: none;
     }
 
-    .map-status.error {
-        color: var(--error-color);
-        border-color: rgba(248, 113, 113, 0.4);
-        pointer-events: auto;
-    }
-
-    .map-status p {
-        margin: 0;
-    }
+    .map-status.error { color: var(--text-main); pointer-events: auto; }
+    .map-status p { margin: 0; }
 
     .map-retry {
-        margin-top: 0.6rem;
-        padding: 0.45rem 0.85rem;
-        border: 1px solid var(--border-color);
-        border-radius: 10px;
-        background: var(--primary-lightest);
-        color: var(--accent-primary);
-        font-weight: 700;
+        min-height: 44px;
+        margin-top: 12px;
+        padding: 0 18px;
+        border: 0;
+        border-radius: var(--radius-md);
+        background: var(--button-bg);
+        color: #fff;
+        font-weight: 600;
         cursor: pointer;
-    }
-
-    @media (min-width: 1024px) {
-        .map-layout {
-            display: flex;
-            flex-direction: row;
-            gap: 1rem;
-            height: min(72vh, 760px);
-            min-height: 400px;
-        }
-
-        .map-wrapper {
-            flex: 1;
-            height: 100%;
-            min-height: 400px;
-        }
-
-        .map-container {
-            height: 100%;
-        }
     }
 
     .map-filters {
         position: absolute;
         top: 12px;
         left: 12px;
+        z-index: 1;
         display: flex;
-        gap: 7px;
-        z-index: 1000;
         flex-wrap: wrap;
-        max-width: calc(100% - 24px);
+        gap: 8px;
+        max-width: calc(100% - 72px);
     }
 
     .filter-btn {
+        position: relative;
         display: flex;
         align-items: center;
-        gap: 6px;
-        min-height: 38px;
-        padding: 7px 12px;
+        gap: 5px;
+        min-height: 36px;
+        padding: 0 13px;
+        border: 0;
+        border-radius: 999px;
         background: var(--bg-surface);
-        border: 1px solid var(--border-color);
-        border-radius: 12px;
-        corner-shape: squircle;
         color: var(--text-muted);
-        font-size: 0.72rem;
-        font-weight: 680;
+        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
+        font-size: 0.8125rem;
+        font-weight: 500;
         cursor: pointer;
-        transition: all 0.15s ease;
+    }
+
+    .filter-btn::after { content: ""; position: absolute; inset: -4px 0; }
+    .filter-btn.active { color: var(--text-main); }
+
+    .filter-dot {
+        width: 9px;
+        height: 9px;
+        border: 1.5px solid var(--dot-color);
+        border-radius: 50%;
+    }
+
+    .filter-btn.active .filter-dot { background: var(--dot-color); }
+    .filter-dot + .filter-dot { margin-left: -3px; }
+
+    :global(.maplibregl-map .maplibregl-ctrl-group) {
+        overflow: hidden;
+        border-radius: 10px;
+        background: var(--bg-surface);
+        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
+    }
+
+    :global(.maplibregl-map .maplibregl-ctrl-group button) { width: 40px; height: 40px; }
+    :global(.maplibregl-map .maplibregl-ctrl-group button + button) { border-top: 1px solid var(--border-color); }
+    :global(body.dark-mode .maplibregl-ctrl-icon) { filter: invert(1); }
+
+    :global(.maplibregl-map .maplibregl-ctrl-attrib) { background: var(--bg-surface); color: var(--text-muted); }
+    :global(.maplibregl-map .maplibregl-ctrl-attrib a) { color: var(--accent-primary); }
+    :global(body.dark-mode .maplibregl-ctrl-attrib-button) { filter: invert(1); }
+
+    .incident-log {
+        width: 340px;
+        flex: none;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+        border-radius: var(--radius-lg);
+        background: var(--bg-surface);
         box-shadow: var(--shadow-sm);
     }
 
-    .filter-btn.active {
-        color: var(--text-main);
-        border-color: var(--border-focus);
-        background: var(--bg-surface);
-    }
+    .log-header { padding: 14px 16px; border-bottom: 1px solid var(--border-color); }
+    h2 { margin: 0; font-size: 1.0625rem; font-weight: 600; }
+    .log-count { margin-left: 4px; color: var(--text-muted); font-weight: 400; }
 
-    .filter-btn:hover {
-        border-color: rgba(136, 170, 255, 0.6);
-        background: var(--bg-surface-elevated);
-    }
-
-    .filter-dot {
-        width: 8px;
-        height: 8px;
-        border-radius: 50%;
-        display: inline-block;
-    }
-
-    :global(.maplibregl-ctrl-group) {
-        background: var(--bg-surface) !important;
-        border: 1px solid var(--border-color) !important;
-        border-radius: 13px !important;
-        corner-shape: squircle;
-        overflow: hidden;
-        box-shadow: var(--shadow-sm) !important;
-    }
-
-    :global(.maplibregl-ctrl-group button) {
-        background: transparent !important;
-        border-bottom: 1px solid var(--border-color) !important;
-    }
-
-    :global(.maplibregl-ctrl-group button:last-child) {
-        border-bottom: none !important;
-    }
-
-    :global(body.dark-mode .maplibregl-ctrl-icon) {
-        filter: invert(1);
-    }
-
-    :global(.maplibregl-ctrl-attrib) {
-        background: var(--bg-surface) !important;
-        color: var(--text-muted) !important;
-        font-size: 10px !important;
-    }
-
-    :global(.maplibregl-ctrl-attrib a) {
-        color: var(--accent-primary) !important;
-    }
-
-    /* Incident Log Styles */
-    .incident-log {
-        background: var(--bg-surface);
-        border: 1px solid var(--border-color);
-        border-radius: var(--radius-xl);
-        corner-shape: squircle;
-        display: flex;
-        flex-direction: column;
-        height: 100%;
-        overflow: hidden;
-        box-shadow: var(--shadow-md);
-    }
-
-    @media (max-width: 1023px) {
-        .incident-log {
-            display: none;
-        }
-    }
-
-    @media (min-width: 1024px) {
-        .incident-log {
-            width: 320px;
-            flex-shrink: 0;
-        }
-    }
-
-    @media (min-width: 1280px) {
-        .incident-log {
-            width: 380px;
-        }
-    }
-
-    .log-header {
-        padding: 16px 18px;
-        background: transparent;
-        border-bottom: 1px solid var(--border-color);
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-    }
-
-    .log-header h3 {
-        margin: 0;
-        font-size: 0.87rem;
-        color: var(--text-main);
-        letter-spacing: -0.01em;
-    }
-
-    .log-count { color: var(--text-muted); font-size: .75rem; font-weight: 600; margin-left: .25rem; }
-
-    .log-list {
-        flex: 1;
-        overflow-y: auto;
-        padding: 0 12px;
-        display: flex;
-        flex-direction: column;
-        gap: 0;
-    }
-
-    .log-list::-webkit-scrollbar {
-        width: 6px;
-    }
-
-    .log-list::-webkit-scrollbar-track {
-        background: transparent;
-    }
-
-    .log-list::-webkit-scrollbar-thumb {
-        background: var(--text-muted);
-        border-radius: 3px;
-        corner-shape: squircle;
-    }
+    .log-list { flex: 1; overflow-y: auto; padding: 6px; }
 
     .log-item {
+        display: block;
         width: 100%;
-        color: inherit;
-        text-align: left;
-        background: transparent;
+        padding: 10px;
         border: 0;
-        border-bottom: 1px solid var(--border-color);
-        border-radius: 10px;
-        padding: 12px 10px;
-        cursor: pointer;
-        transition: all 0.2s ease;
-        position: relative;
-    }
-
-    .log-item:hover {
-        background: var(--hover-bg);
-        border-color: var(--border-color);
-    }
-
-    .log-item.selected {
-        background: color-mix(in srgb, var(--accent-primary) 8%, var(--bg-surface));
-        border-color: transparent;
-        box-shadow: none;
-    }
-
-    .log-item.inactive {
-        opacity: 0.65;
-    }
-
-    .log-item.inactive:hover {
-        opacity: 0.9;
-    }
-
-    .log-item-header {
-        display: flex;
-        justify-content: space-between;
-        margin-bottom: 4px;
-        font-size: 0.7rem;
-    }
-
-    .log-time {
-        color: var(--accent-primary);
-    }
-
-    .log-source {
-        font-weight: bold;
-    }
-
-    .log-desc {
-        font-size: 0.75rem;
+        border-radius: var(--radius-sm);
+        background: transparent;
         color: var(--text-main);
-        margin-bottom: 2px;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
+        text-align: left;
+        cursor: pointer;
     }
 
-    .log-loc {
-        font-size: 0.65rem;
-        color: var(--text-muted);
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
+    .log-item:hover { background: var(--hover-bg); }
+    .log-item.selected { background: var(--primary-lightest); }
+    .log-item:focus-visible { outline-offset: -3px; }
+
+    .log-item-header { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+    .log-desc { font-weight: 600; }
+    .log-time { flex: none; color: var(--text-muted); font-size: 0.8125rem; font-variant-numeric: tabular-nums; }
+
+    .log-desc,
+    .log-loc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .log-loc { display: block; color: var(--text-muted); font-size: 0.8125rem; }
+    .log-source { font-weight: 600; }
+
+    .empty-log { padding: 48px 16px; color: var(--text-muted); text-align: center; }
+
+    @media (max-width: 1023px) {
+        .incident-log { display: none; }
     }
 
-    .empty-log {
-        text-align: center;
-        padding: 2rem 0;
-        color: var(--text-muted);
-        font-size: 0.8rem;
-    }
+    @media (max-width: 650px) {
+        .map-layout {
+            height: calc(100dvh - var(--header-height) - var(--tabbar-height));
+            min-height: 320px;
+            margin: 0;
+        }
 
-    @media (max-width: 640px) {
-        .map-layout { height: 68vh; min-height: 430px; }
-        .map-container { min-height: 430px; border-radius: 22px; corner-shape: squircle; }
-        .filter-btn { padding: 7px 10px; font-size: .66rem; }
+        .map-wrapper { border-radius: 0; }
+        .filter-btn { padding: 0 11px; }
     }
 </style>

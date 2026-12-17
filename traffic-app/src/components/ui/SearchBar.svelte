@@ -45,7 +45,7 @@
         aria-expanded={expanded}
         on:click={openSearch}
     >
-        <Search size={17} />
+        <Search size={20} aria-hidden="true" />
     </button>
     <div class="search-field" inert={!expanded}>
         <input
@@ -55,6 +55,10 @@
             aria-label={t("search.ariaLabel")}
             {placeholder}
             {value}
+            enterkeyhint="search"
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck="false"
             on:input={handleInput}
             on:keydown={(event) => {
                 if (event.key === "Escape") {
@@ -78,33 +82,32 @@
         align-items: center;
         width: 44px;
         height: 44px;
-        box-sizing: border-box;
         overflow: hidden;
-        border-radius: 13px;
-        background: transparent;
-        transition: width .24s ease, background .2s;
+        border-radius: 10px;
+        transition: width 0.24s var(--ease-out), background 0.2s;
     }
-    .search-container.expanded {
-        width: 280px;
-        background: var(--bg-surface-elevated);
-        box-shadow: inset 0 0 0 1px var(--border-focus);
-    }
-    .search-toggle, .clear-button, .close-button {
-        width: 44px;
+
+    .search-container.expanded { width: 300px; background: var(--fill); }
+    .expanded:focus-within { box-shadow: inset 0 0 0 2px var(--border-focus); }
+
+    button {
         height: 44px;
         flex: 0 0 44px;
+        display: grid;
+        place-items: center;
         padding: 0;
         border: 0;
-        border-radius: 12px;
+        border-radius: 10px;
         background: transparent;
-        color: var(--text-muted, #a0aec0);
-        display: flex;
-        align-items: center;
-        justify-content: center;
+        color: var(--accent-primary);
         cursor: pointer;
     }
-    .search-container.has-value .search-toggle,
-    .search-container.expanded .search-toggle { color: var(--accent-primary, #3182ce); }
+
+    .search-container:not(.expanded) .search-toggle:hover { background: var(--hover-bg); }
+    .expanded .search-toggle,
+    .clear-button { color: var(--text-muted); }
+    .close-button { flex-basis: 60px; font-size: 0.9375rem; font-weight: 600; }
+
     .search-field {
         min-width: 0;
         flex: 1;
@@ -112,27 +115,36 @@
         align-items: center;
         visibility: hidden;
         opacity: 0;
-        transition: opacity .18s ease;
+        transition: opacity 0.18s ease;
     }
+
     .expanded .search-field { visibility: visible; opacity: 1; }
+
     .search-input {
         flex: 1;
-        background: transparent;
-        border: none;
-        color: var(--text-main, #f8fafc);
-        font-size: 16px;
-        outline: none;
-        min-width: 0;
         width: 100%;
+        min-width: 0;
+        padding: 0;
+        border: 0;
+        outline: none;
+        appearance: none;
+        background: transparent;
+        color: var(--text-main);
+        /* Below 16px iOS zooms the page when the field is focused. */
+        font-size: max(16px, 1rem);
     }
+
     .search-input::-webkit-search-cancel-button { display: none; }
-    .search-input::placeholder { color: var(--text-muted, #a0aec0); }
-    .close-button { font-size: 12px; color: var(--text-main); }
+    .search-input::placeholder { color: var(--text-muted); opacity: 1; }
     button:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: -3px; }
+
     @media (max-width: 650px) {
-        .search-container, .search-container.expanded { width: 100%; }
+        .search-container,
+        .search-container.expanded { width: 100%; }
     }
+
     @media (prefers-reduced-motion: reduce) {
-        .search-container, .search-field { transition: none; }
+        .search-container,
+        .search-field { transition: none; }
     }
 </style>

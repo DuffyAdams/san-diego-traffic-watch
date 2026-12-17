@@ -1,4 +1,4 @@
-import { formatDateKey, t } from "./i18n.js";
+import { formatDateKey, t, timestampValue } from "./i18n.js";
 import { buildIncidentImagePath, formatTimestamp } from "./helpers.js";
 
 export function fuzzyMatch(query, text) {
@@ -90,6 +90,6 @@ export function reconcileIncidents(posts, incidents) {
     }
   }
   if (!changed) return { posts, additions };
-  if (additions.length) merged.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
+  if (additions.length) merged.sort((a, b) => timestampValue(b.timestamp) - timestampValue(a.timestamp));
   return { posts: merged, additions };
 }

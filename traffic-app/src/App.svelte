@@ -9,7 +9,8 @@
 
   // Import components
   import Header from "./components/ui/Header.svelte";
-  import HeadlineTicker from "./components/feed/HeadlineTicker.svelte";
+  import AlertBanner from "./components/feed/AlertBanner.svelte";
+  import ActiveFilters from "./components/feed/ActiveFilters.svelte";
   import SkeletonCard from "./components/feed/SkeletonCard.svelte";
   import PostCard from "./components/feed/PostCard.svelte";
   import ShareDialog from "./components/feed/ShareDialog.svelte";
@@ -22,15 +23,17 @@
   import {
     generateRandomUsername,
     debounce,
+    formatTimeOnly,
     retryWithBackoff,
   } from "./utils/helpers.js";
 
   // Import stores
-  import { addToast, removeToast } from "./stores/appStore.js";
-  import { compareText, t } from "./utils/i18n.js";
+  import { addToast, mapPanTo, removeToast } from "./stores/appStore.js";
+  import { compareText, t, timestampValue } from "./utils/i18n.js";
   import { getCachedEntry, setCachedEntry } from "./utils/cache.js";
   import { buildIncidentsUrl, buildStatsUrl } from "./utils/apiUrls.js";
   import { buildPostFromIncident, fuzzyMatch, reconcileIncidents } from "./utils/incidents.js";
+  import { formatIncidentType } from "./utils/incidentAppearance.js";
   import { loadMapLibraries } from "./utils/mapRuntime.js";
   import { lazyComponent } from "./utils/lazyComponent.js";
 
@@ -161,7 +164,6 @@
   /** @type {Record<string, number>} */
   let topLocations = {};
   let showEventCounters = false;
-  let showActiveOnly = false;
   let timeFilter = "day";
   let searchQuery = "";
   let searchExpanded = false;
@@ -219,12 +221,24 @@
   }
   const ACCESSIBILITY_MODE_STORAGE_KEY = "accessibilityMode";
 
+  /** When the incidents on screen were last confirmed with the server. @type {Date | null} */
+  let lastUpdated = null;
+
+  $: feedSummary = connectivity === "offline"
+    ? t("feed.offline")
+    : isFeedBusy(feedStatus)
+      ? t("feed.updating")
+      : lastUpdated && feedStatus === "ready"
+        ? t("feed.updated", { time: formatTimeOnly(lastUpdated) })
+        : "";
+  $: hasFilters = selectedTypes.size > 0 || selectedLocations.size > 0;
+
   /** @type {Post[]} */
   let displayPosts = [];
   $: displayPosts = searchQuery
       ? posts.filter((p) => {
-          const searchSpace = `${p.description} ${p.location} ${p.type || ""} ${p.neighborhood || ""} ${p.id}`;
-          return fuzzyMatch(searchQuery, searchSpace);
+          const searchSpace = `${p.description} ${p.location} ${p.type || ""} ${formatIncidentType(p.type)} ${p.neighborhood || ""} ${p.id}`;
+          return fuzzyMatch(searchQuery.trim(), searchSpace);
       })
       : posts;
 
@@ -250,6 +264,7 @@
     if (activeSource === source) return;
     stopUpdateRequest();
     activeSource = source;
+    window.scrollTo({ top: 0, behavior: "instant" });
     if (source === "map") {
       cancelFeedRequest();
       stopStatsRequest();
@@ -257,6 +272,11 @@
       void preloadMapResources();
       return;
     }
+    // Types and places come from one agency's statistics. Carried over to another
+    // source they usually matched nothing and left an unexplained empty feed.
+    selectedTypes = new Set();
+    selectedLocations = new Set();
+    expandedPostId = null;
     fetchIncidents();
     if (shouldFetchStats()) fetchIncidentStats();
   }
@@ -409,6 +429,7 @@
 
   function applyUserPreferences() {
     document.body.classList.toggle("dark-mode", darkMode);
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", darkMode ? "#161618" : "#fafafc");
     document.body.classList.toggle("accessibility-mode", accessibilityMode);
   }
 
@@ -432,11 +453,6 @@
     } else {
       stopStatsRequest();
     }
-  }
-
-  function toggleActiveOnly() {
-    showActiveOnly = !showActiveOnly;
-    fetchIncidents();
   }
 
   /**
@@ -485,6 +501,12 @@
     fetchIncidents();
   }
 
+  function clearFilters() {
+    selectedTypes = new Set();
+    selectedLocations = new Set();
+    fetchIncidents();
+  }
+
   /**
    * Replace the feed, or append the next cursor page.
    *
@@ -517,7 +539,6 @@
         cursor: append ? lastCursor : null,
         types: selectedTypes,
         locations: selectedLocations,
-        activeOnly: showActiveOnly,
         source: activeSource,
       });
 
@@ -536,6 +557,7 @@
         if (requestId !== currentRequestId) return;
         if (!Array.isArray(incidents)) throw new Error("Invalid incidents data: expected array");
         setCachedEntry(apiCache, url, incidents, MAX_API_CACHE_ENTRIES);
+        lastUpdated = new Date();
       }
 
       processIncidents(incidents, !append);
@@ -606,15 +628,10 @@
       })
       .map((incident) => buildPostFromIncident(incident));
 
-    const filteredPosts = showActiveOnly
-      ? newProcessedPosts.filter((p) => p.active)
-      : newProcessedPosts;
-
     // Sort by timestamp (newest first) after merging to ensure correct order
-    posts = [...(replaceFeed ? [] : posts), ...filteredPosts].sort((a, b) => {
-      const timeA = new Date(a.timestamp).getTime();
-      const timeB = new Date(b.timestamp).getTime();
-      if (timeB !== timeA) return timeB - timeA;
+    posts = [...(replaceFeed ? [] : posts), ...newProcessedPosts].sort((a, b) => {
+      const difference = timestampValue(b.timestamp) - timestampValue(a.timestamp);
+      if (difference !== 0) return difference;
       // Tie-breaker: use ID if timestamps are identical
       return compareText(b.id, a.id);
     });
@@ -925,8 +942,12 @@
    * @param {TouchEvent} e
    */
   function handleTouchStart(e) {
-    // A second finger means pinch or scroll, not a view swipe.
-    if (activeSource === "map" || e.touches.length !== 1) {
+    // A second finger means pinch or scroll, not a view swipe. Sheets, the tab
+    // bar, the stats panel and text fields own their horizontal drags.
+    if (
+      activeSource === "map" || e.touches.length !== 1 ||
+      (e.target instanceof Element && e.target.closest("dialog, nav, input, .stats-panel-shell"))
+    ) {
       cancelSwipe();
       return;
     }
@@ -1012,6 +1033,12 @@
     shareRequest = event.detail;
   }
 
+  /** @param {Post} post */
+  function showPostOnMap(post) {
+    mapPanTo.set({ id: post.id, latitude: post.latitude, longitude: post.longitude, incident: post });
+    setSourceFilter("map");
+  }
+
   /**
    * @param {PostIdEvent} event
    */
@@ -1046,14 +1073,20 @@
   }
 
   onMount(() => {
-    const prefersDark = window.matchMedia(
-      "(prefers-color-scheme: dark)",
-    ).matches;
+    const systemTheme = window.matchMedia("(prefers-color-scheme: dark)");
     const storedMode = localStorage.getItem("darkMode");
     const storedAccessibilityMode = localStorage.getItem(ACCESSIBILITY_MODE_STORAGE_KEY);
-    darkMode = storedMode ? storedMode === "true" : prefersDark;
+    darkMode = storedMode ? storedMode === "true" : systemTheme.matches;
     accessibilityMode = storedAccessibilityMode === "true";
     applyUserPreferences();
+
+    // Keep following the system (sunset switching) until the visitor picks a theme.
+    const followSystemTheme = (event) => {
+      if (localStorage.getItem("darkMode")) return;
+      darkMode = event.matches;
+      applyUserPreferences();
+    };
+    systemTheme.addEventListener("change", followSystemTheme);
 
     const connection = /** @type {Navigator & { connection?: { saveData?: boolean, effectiveType?: string } }} */ (navigator).connection;
     const shouldPreloadMap =
@@ -1116,6 +1149,7 @@
     return () => {
       clearInterval(updateInterval);
       unsubscribeVisibility();
+      systemTheme.removeEventListener("change", followSystemTheme);
       currentController?.abort();
       stopUpdateRequest();
       stopStatsRequest();
@@ -1162,15 +1196,6 @@
     filterByLocation(event.detail);
   }
 
-  /**
-   * @param {KeyboardEvent} event
-   */
-  function handleLoadMoreKeydown(event) {
-    if (event.key === "Enter") {
-      forceLoadMore();
-    }
-  }
-
   async function checkForUpdates() {
     // Reconciling only makes sense against a feed that is on screen: in the
     // failed state it would fill `posts` behind the error panel.
@@ -1183,13 +1208,13 @@
         limit: postsPerPage,
         types: selectedTypes,
         locations: selectedLocations,
-        activeOnly: showActiveOnly,
         source: activeSource,
       });
       const res = await fetch(url, { signal: controller.signal });
       if (!res.ok) return;
       const incidents = await res.json();
       if (controller.signal.aborted || requestId !== currentRequestId || !Array.isArray(incidents)) return;
+      lastUpdated = new Date();
 
       const result = reconcileIncidents(posts, incidents);
       if (result.posts === posts) return;
@@ -1211,36 +1236,33 @@
 </script>
 
 <div class="container" bind:this={scrollContainer}>
-  {#if import.meta.env.VITE_MOCK_DATA}
-    <p class="mock-data-notice">Demo mode · Sample incidents, not live reports</p>
-  {/if}
-  {#if !accessibilityMode}
-    <HeadlineTicker
-      events={[
-        ...posts.slice(0, 5),
-        ...posts.filter(
-          (p) =>
-            p.active &&
-            p.type &&
-            p.type.toLowerCase().includes("sig") &&
-            !posts.slice(0, 5).some((bp) => bp.id === p.id),
-        ),
-      ]}
-    />
-  {/if}
-  <div class="header-surface">
-    <Header
-      {showEventCounters}
-      {darkMode}
-      {condensedView}
-      accessibilityMode={accessibilityMode}
-      {activeSource}
-      on:toggleEventCounters={toggleEventCounters}
-      on:toggleDarkMode={toggleDarkMode}
-      on:toggleAccessibilityMode={toggleAccessibilityMode}
-      on:toggleView={toggleView}
-    />
+  <Header
+    {showEventCounters}
+    {darkMode}
+    {accessibilityMode}
+    {activeSource}
+    on:toggleEventCounters={toggleEventCounters}
+    on:toggleDarkMode={toggleDarkMode}
+    on:toggleAccessibilityMode={toggleAccessibilityMode}
+  >
+    <div class="toolbar" class:search-expanded={searchExpanded}>
+      <div class="tabs-container">
+        <SourceTabs
+          {activeSource}
+          on:changeSource={handleSourceChange}
+        />
+      </div>
+      <div class="search-wrapper">
+        <SearchBar
+          bind:value={searchQuery}
+          bind:expanded={searchExpanded}
+          on:activate={() => activeSource === "map" && setSourceFilter("CHP")}
+        />
+      </div>
+    </div>
+  </Header>
 
+  <main class="page" class:map-page={activeSource === "map"}>
     {#if activeSource !== "map"}
       <div
         id="incident-stats"
@@ -1279,27 +1301,16 @@
           {/if}
         </div>
       </div>
-    {/if}
-  </div>
 
-  <div class="toolbar-row">
-    <div class="toolbar" class:search-expanded={searchExpanded}>
-      <div class="tabs-container">
-        <SourceTabs
-          {activeSource}
-          on:changeSource={handleSourceChange}
-        />
-      </div>
-      <div class="search-wrapper">
-        <SearchBar
-          bind:value={searchQuery}
-          bind:expanded={searchExpanded}
-          on:activate={() => activeSource === "map" && setSourceFilter("CHP")}
-        />
-      </div>
-    </div>
-    {#if activeSource !== "map"}
-      <div class="toolbar-view-toggle">
+      {#if import.meta.env.VITE_MOCK_DATA}
+        <p class="mock-data-notice">Demo mode: sample incidents, not live reports</p>
+      {/if}
+
+      <div class="feed-heading">
+        <div>
+          <h2>{t(`feed.${activeSource}.title`)}</h2>
+          <p>{t(`feed.${activeSource}.agency`)}{#if feedSummary}<span class="feed-summary">{feedSummary}</span>{/if}</p>
+        </div>
         <ViewToggle
           {condensedView}
           swipeIndicator={swipePhase === "swiping"}
@@ -1307,85 +1318,80 @@
           on:toggle={toggleView}
         />
       </div>
+
+      <ActiveFilters
+        types={selectedTypes}
+        locations={selectedLocations}
+        onRemoveType={filterByType}
+        onRemoveLocation={filterByLocation}
+        onClear={clearFilters}
+      />
+      {#if feedStatus === "ready" && !searchQuery}
+        <AlertBanner {posts} onSelect={showPostOnMap} />
+      {/if}
     {/if}
-  </div>
 
-  {#if activeSource === "map" && !$mapTab.component}
-    {#if $mapTab.status === "failed"}
-      <div class="empty-state" role="alert">
-        <div class="empty-icon"><WifiOff size={25} /></div>
-        <p>{t("state.mapLoadFailed")}</p>
-        <button class="empty-action" type="button" on:click={() => location.reload()}>Reload page</button>
-      </div>
-    {:else}
-      <div class="map-loading" role="status">{t("state.loadingMap")}</div>
-    {/if}
-  {/if}
-
-  <!-- Load the map tab lazily, then keep it mounted after the first open -->
-  {#if $mapTab.component}
-    <div style={activeSource === "map" ? "" : "display:none"}>
-      <svelte:component this={$mapTab.component} isVisible={activeSource === "map"} {darkMode} />
-    </div>
-  {/if}
-
-  {#if activeSource !== "map"}
-    <section class="feed-region" aria-label="Incidents" aria-busy={isFeedBusy(feedStatus)} inert={isFeedBusy(feedStatus) && posts.length > 0}>
-      {#if feedStatus === "idle" || feedStatus === "loading"}
-        <div class="loading-container" in:fade={{ duration: 150 }}>
-          {#each Array(6) as _}
-            <SkeletonCard />
-          {/each}
-        </div>
-      {:else if feedStatus === "failed" || feedStatus === "retrying"}
-        <div class="empty-state" role="alert" in:fade={{ duration: 150 }}>
+    {#if activeSource === "map" && !$mapTab.component}
+      {#if $mapTab.status === "failed"}
+        <div class="empty-state" role="alert">
           <div class="empty-icon"><WifiOff size={25} /></div>
-          <p>{t("state.loadIncidentsUnavailable")}</p>
-          <p>Check your connection and try again.</p>
-          <button class="empty-action" type="button" disabled={feedStatus === "retrying"} on:click={() => fetchIncidents()}>{feedStatus === "retrying" ? "Trying again…" : "Try again"}</button>
+          <p>{t("state.mapLoadFailed")}</p>
+          <button class="empty-action" type="button" on:click={() => location.reload()}>Reload page</button>
         </div>
-      {:else if posts.length === 0}
-        <div class="empty-state" in:fade={{ duration: 150 }}>
-          <div class="empty-icon"><Inbox size={25} /></div>
-          <p>{t("state.noIncidentsTitle")}</p>
-          <p>{t("state.noIncidentsSubtitle")}</p>
-        </div>
-      {:else if displayPosts.length === 0}
-        <div class="empty-state" in:fade={{ duration: 150 }}>
-          <div class="empty-icon"><SearchX size={25} /></div>
-          <p>{t("state.noSearchTitle")}</p>
-          <p>{t("state.noSearchSubtitle")}</p>
-          <button class="empty-action" type="button" on:click={() => (searchQuery = "")}>Show all incidents</button>
-        </div>
-      {:else if condensedView}
-        {#if $postTable.component}
-          <svelte:component
-            this={$postTable.component}
-            posts={displayPosts}
-            {animateFeedEntrance}
-            {searchQuery}
-            {expandedPostId}
-            on:toggleExpand={handleTableToggleExpand}
-            on:closeComments={handleTableCloseComments}
-            on:like={handlePostLike}
-            on:toggleComments={handlePostToggleComments}
-            on:share={handlePostShare}
-            on:toggleDescription={handlePostToggleDescription}
-            onSubmitComment={handleCommentSubmission}
-            on:goToMap={() => setSourceFilter("map")}
-          />
-        {/if}
       {:else}
-        <div class="feed" in:fade={{ duration: 200 }}>
-          {#each displayPosts as post, i (post.compositeId)}
-            <PostCard
-              {post}
-              index={i}
+        <div class="map-loading" role="status">{t("state.loadingMap")}</div>
+      {/if}
+    {/if}
+
+    <!-- Load the map tab lazily, then keep it mounted after the first open -->
+    {#if $mapTab.component}
+      <div style={activeSource === "map" ? "" : "display:none"}>
+        <svelte:component this={$mapTab.component} isVisible={activeSource === "map"} {darkMode} />
+      </div>
+    {/if}
+
+    {#if activeSource !== "map"}
+      <section class="feed-region" aria-label="Incidents" aria-busy={isFeedBusy(feedStatus)} inert={isFeedBusy(feedStatus) && posts.length > 0}>
+        {#if feedStatus === "idle" || feedStatus === "loading"}
+          <div class="loading-container" in:fade={{ duration: 150 }}>
+            {#each Array(6) as _}
+              <SkeletonCard />
+            {/each}
+          </div>
+        {:else if feedStatus === "failed" || feedStatus === "retrying"}
+          <div class="empty-state" role="alert" in:fade={{ duration: 150 }}>
+            <div class="empty-icon"><WifiOff size={25} /></div>
+            <p>{t("state.loadIncidentsUnavailable")}</p>
+            <p>Check your connection and try again.</p>
+            <button class="empty-action" type="button" disabled={feedStatus === "retrying"} on:click={() => fetchIncidents()}>{feedStatus === "retrying" ? "Trying again…" : "Try again"}</button>
+          </div>
+        {:else if posts.length === 0}
+          <div class="empty-state" in:fade={{ duration: 150 }}>
+            <div class="empty-icon"><Inbox size={25} /></div>
+            <p>{t(hasFilters ? "state.noFilteredTitle" : "state.noIncidentsTitle")}</p>
+            <p>{t(hasFilters ? "state.noFilteredSubtitle" : "state.noIncidentsSubtitle")}</p>
+            {#if hasFilters}
+              <button class="empty-action" type="button" on:click={clearFilters}>{t("filters.clearAll")}</button>
+            {/if}
+          </div>
+        {:else if displayPosts.length === 0}
+          <div class="empty-state" in:fade={{ duration: 150 }}>
+            <div class="empty-icon"><SearchX size={25} /></div>
+            <p>{t("state.noSearchTitle")}</p>
+            <p>{t("state.noSearchSubtitle")}</p>
+            <button class="empty-action" type="button" on:click={() => (searchQuery = "")}>Show all incidents</button>
+          </div>
+        {:else if condensedView}
+          {#if $postTable.component}
+            <svelte:component
+              this={$postTable.component}
+              posts={displayPosts}
               {animateFeedEntrance}
-              {postsPerPage}
               {searchQuery}
+              {expandedPostId}
               {darkMode}
-              suspendMiniMaps={suspendFeedMiniMaps}
+              on:toggleExpand={handleTableToggleExpand}
+              on:closeComments={handleTableCloseComments}
               on:like={handlePostLike}
               on:toggleComments={handlePostToggleComments}
               on:share={handlePostShare}
@@ -1393,36 +1399,58 @@
               onSubmitComment={handleCommentSubmission}
               on:goToMap={() => setSourceFilter("map")}
             />
-          {/each}
-        </div>
-      {/if}
-
-    </section>
-
-    {#if pageStatus !== "end" && posts.length >= postsPerPage}
-      <div
-        class="scroll-indicator"
-        class:failed={pageStatus === "failed"}
-        in:fade={{ duration: 150 }}
-        on:click={forceLoadMore}
-        role="button"
-        tabindex="0"
-        aria-busy={pageStatus === "loading"}
-        on:keydown={handleLoadMoreKeydown}
-      >
-        {#if pageStatus === "failed"}
-          <p>{t("state.loadMoreFailed")}</p>
+          {/if}
         {:else}
-          <div class="scroll-dots">
-            <span class="dot"></span>
-            <span class="dot"></span>
-            <span class="dot"></span>
+          <div class="feed" in:fade={{ duration: 200 }}>
+            {#each displayPosts as post, i (post.compositeId)}
+              <PostCard
+                {post}
+                index={i}
+                {animateFeedEntrance}
+                {searchQuery}
+                {darkMode}
+                suspendMiniMaps={suspendFeedMiniMaps}
+                on:like={handlePostLike}
+                on:toggleComments={handlePostToggleComments}
+                on:share={handlePostShare}
+                on:toggleDescription={handlePostToggleDescription}
+                onSubmitComment={handleCommentSubmission}
+                on:goToMap={() => setSourceFilter("map")}
+              />
+            {/each}
           </div>
-          <p>{t("state.moreIncidentsAvailable")}</p>
         {/if}
-      </div>
+
+      </section>
+
+      {#if pageStatus !== "end" && posts.length >= postsPerPage}
+        <button
+          class="scroll-indicator"
+          class:failed={pageStatus === "failed"}
+          type="button"
+          on:click={forceLoadMore}
+          aria-busy={pageStatus === "loading"}
+        >
+          {t(pageStatus === "failed"
+            ? "state.loadMoreFailed"
+            : pageStatus === "loading" ? "state.loadingMore" : "state.moreIncidentsAvailable")}
+        </button>
+      {/if}
     {/if}
-  {/if}
+
+    <footer class="app-footer">
+      <p>
+        Incident data comes from public agency feeds and can be delayed or incomplete. In an emergency, call 911.
+      </p>
+      <p>
+        Created and Developed by <a
+          href="https://github.com/DuffyAdams"
+          target="_blank"
+          rel="noopener noreferrer">Duffy Adams</a
+        >
+      </p>
+    </footer>
+  </main>
 
   <ToastContainer />
   {#if shareRequest}
@@ -1432,119 +1460,62 @@
       onClose={() => (shareRequest = null)}
     />
   {/if}
-
-  <footer class="app-footer" in:fade={{ delay: 400, duration: 200 }}>
-    <div class="footer-content">
-      <span class="footer-decorator">[</span>
-      <p>
-        Created and Developed by <a
-          href="https://github.com/DuffyAdams"
-          target="_blank"
-          rel="noopener noreferrer">Duffy Adams</a
-        >
-      </p>
-      <span class="footer-decorator">]</span>
-    </div>
-  </footer>
 </div>
 
 <style>
-  .mock-data-notice {
-    margin: 0;
-    padding: 0.5rem 1rem;
-    text-align: center;
-    font-size: 0.85rem;
-    color: var(--text-main);
-    background: var(--bg-surface-elevated);
-    border-bottom: 1px solid var(--border-color);
-  }
-
-  :global(html),
-  :global(body) {
-    margin: 0;
-    padding: 0;
-    width: 100%;
-    max-width: 100%;
-    position: relative;
-  }
-
-  :global(body) {
-    font-family:
-      "Inter",
-      "Segoe UI",
-      system-ui,
-      -apple-system,
-      sans-serif;
-    transition:
-      background-color 0.3s,
-      color 0.3s;
-    background-color: var(--bg-color);
-    color: var(--text-color);
-  }
-
   .container {
-    max-width: 1440px;
+    width: 100%;
+    touch-action: pan-y pinch-zoom;
+  }
+
+  .page {
+    max-width: 1280px;
     margin: 0 auto;
-    padding: 1.25rem 1.5rem 2rem;
-    box-sizing: border-box;
-    width: 100%;
-    position: relative;
-    touch-action: pan-y;
+    padding-inline:
+      max(var(--page-gutter), env(safe-area-inset-left))
+      max(var(--page-gutter), env(safe-area-inset-right));
+    padding-bottom: calc(var(--tabbar-height) + 16px);
   }
 
-  .feed-region {
-    position: relative;
-  }
-
-  .feed-region[aria-busy="true"]::before {
-    content: "";
-    position: absolute;
-    top: -8px;
-    inset-inline: 0;
-    height: 2px;
-    background: var(--accent-primary);
-    border-radius: 999px;
-  }
-
-  .loading-container {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 1.25rem;
-    justify-content: center;
-    width: 100%;
-    box-sizing: border-box;
-  }
-
-  .feed {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 1.25rem;
-    justify-content: center;
-    width: 100%;
-    box-sizing: border-box;
-  }
-
-  .empty-state {
-    text-align: center;
-    max-width: 560px;
-    margin: 2rem auto;
-    padding: 4.5rem 2rem;
+  .mock-data-notice {
+    margin: 12px 0 0;
     color: var(--text-muted);
-    background: var(--bg-surface);
-    border: 1px solid var(--border-color);
-    border-radius: var(--radius-xl);
-    corner-shape: squircle;
-    box-shadow: var(--shadow-sm);
+    font-size: 0.8125rem;
   }
 
-  .header-surface {
-    margin-top: 0.25rem;
-    background: var(--bg-surface);
-    border: 1px solid var(--border-color);
-    border-radius: var(--radius-xl);
-    corner-shape: squircle;
-    box-shadow: var(--shadow-md);
-    overflow: clip;
+  .feed-heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 8px 16px;
+    padding: 24px 0 16px;
+  }
+
+  .feed-heading > div { flex: 1 1 0; min-width: min-content; }
+
+  .feed-heading h2 {
+    margin: 0;
+    font-size: 1.75rem;
+    font-weight: 700;
+    line-height: 1.2;
+    letter-spacing: -0.02em;
+  }
+
+  .feed-heading p { margin: 2px 0 0; color: var(--text-muted); font-size: 0.875rem; }
+  .feed-summary { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .feed-summary::before { content: "·"; margin: 0 0.4em; }
+
+  .feed-region { position: relative; transition: opacity 0.15s ease; }
+
+  /* Dim only when a response is slow; fast responses never flash. */
+  .feed-region[inert] { opacity: 0.5; transition: opacity 0.2s ease 0.15s; }
+
+  .feed,
+  .loading-container {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+    gap: 16px;
   }
 
   .stats-panel-shell {
@@ -1553,280 +1524,136 @@
     overflow-anchor: none;
     visibility: hidden;
     transition:
-      height 420ms cubic-bezier(0.22, 1, 0.36, 1),
-      visibility 420ms step-end;
+      height 360ms var(--ease-out),
+      visibility 360ms step-end;
   }
 
   .stats-panel-shell.expanded {
     visibility: visible;
-    transition: height 420ms cubic-bezier(0.22, 1, 0.36, 1);
+    transition: height 360ms var(--ease-out);
   }
 
-  .stats-panel-content {
-    display: flow-root;
-  }
+  .stats-panel-content { display: flow-root; }
 
-  @media (max-width: 720px) {
-    .header-surface {
-      border-radius: var(--radius-lg);
-    }
-  }
-
-  .empty-icon { width: 58px; height: 58px; display: grid; place-items: center; margin: 0 auto 1rem; color: var(--accent-primary); background: var(--primary-lightest); border-radius: 18px; }
-  .empty-state p:first-of-type { color: var(--text-main); font-weight: 700; font-size: 1.05rem; margin: 0 0 .4rem; }
-  .empty-state p { margin: 0; }
-  .empty-action { margin-top: 1.25rem; padding: .65rem 1rem; border: 1px solid var(--border-color); border-radius: 10px; background: var(--primary-lightest); color: var(--accent-primary); font-weight: 700; cursor: pointer; transition: transform .2s var(--ease-out), background .2s; }
-  .empty-action:hover:not(:disabled) { background: var(--hover-bg); transform: translateY(-2px); }
-  .empty-action:disabled { opacity: .65; cursor: wait; }
-
-  /* Scroll indicator */
-  .scroll-indicator {
-    width: 100%;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    max-width: 360px;
-    padding: 1rem 1.5rem;
+  .empty-state {
+    max-width: 420px;
+    margin: 0 auto;
+    padding: 72px 16px;
     color: var(--text-muted);
-    font-size: 0.9rem;
-    opacity: 0.8;
-    cursor: pointer;
-    transition: all 0.2s ease;
-    margin: 1.5rem auto;
-    border: 1px solid var(--border-color);
-    border-radius: 999px;
-    background: var(--bg-surface);
-    box-shadow: var(--shadow-sm);
-  }
-
-  .scroll-indicator.failed {
-    color: var(--accent-secondary);
-    opacity: 1;
-  }
-
-  .scroll-indicator:hover {
-    opacity: 1;
-    transform: translateY(-3px);
-    border-color: color-mix(in srgb, var(--accent-primary) 45%, var(--border-color));
-    box-shadow: var(--shadow-md);
-  }
-
-  .scroll-dots {
-    display: flex;
-    gap: 3px;
-    margin-bottom: 6px;
-  }
-
-  .dot {
-    width: 6px;
-    height: 6px;
-    background-color: var(--text-muted);
-    border-radius: 50%;
-    animation: bounce 1.4s infinite ease-in-out both;
-  }
-
-  .dot:nth-child(1) {
-    animation-delay: -0.32s;
-  }
-  .dot:nth-child(2) {
-    animation-delay: -0.16s;
-  }
-
-  @keyframes bounce {
-    0%,
-    80%,
-    100% {
-      transform: translateY(0);
-    }
-    40% {
-      transform: translateY(-8px);
-    }
-  }
-
-  /* Footer */
-  .app-footer {
     text-align: center;
-    margin-top: 2rem;
-    padding: 2rem 0 1rem 0;
-    color: var(--text-muted);
-    font-size: 0.8rem;
-    letter-spacing: -0.01em;
+  }
+
+  .empty-icon { display: flex; justify-content: center; margin-bottom: 12px; }
+  .empty-icon :global(svg) { width: 40px; height: 40px; stroke-width: 1.5; }
+  .empty-state p { margin: 0; }
+  .empty-state p:first-of-type { margin-bottom: 4px; color: var(--text-main); font-size: 1.0625rem; font-weight: 600; }
+
+  .empty-action {
+    min-height: 44px;
+    margin-top: 20px;
+    padding: 0 20px;
+    border: 0;
+    border-radius: var(--radius-md);
+    background: var(--button-bg);
+    color: #fff;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .empty-action:hover:not(:disabled) { background: var(--button-hover); }
+  .empty-action:disabled { opacity: 0.6; cursor: wait; }
+
+  .map-loading { padding: 72px 16px; color: var(--text-muted); text-align: center; }
+
+  .scroll-indicator {
+    display: block;
+    min-height: 44px;
+    margin: 24px auto 0;
+    padding: 0 24px;
+    border: 0;
+    border-radius: var(--radius-md);
+    background: var(--fill);
+    color: var(--accent-primary);
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .scroll-indicator.failed { color: var(--error-color); }
+
+  .app-footer {
+    margin-top: 40px;
+    padding: 20px 0 8px;
     border-top: 1px solid var(--border-color);
-    display: flex;
-    justify-content: center;
+    color: var(--text-muted);
+    font-size: 0.8125rem;
+    text-align: center;
   }
 
-  .footer-content {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.5rem;
-    padding: 0.3rem 0;
-  }
+  .app-footer p { margin: 0 0 4px; }
+  .app-footer a { color: var(--accent-primary); text-decoration: none; }
+  .app-footer a:hover { text-decoration: underline; text-underline-offset: 3px; }
 
-  .footer-decorator {
-    color: var(--accent-primary, var(--primary-color));
-    font-weight: bold;
-    opacity: 0.7;
-  }
-
-  .app-footer p {
-    margin: 0;
-    display: flex;
-    align-items: center;
-    gap: 0.4rem;
-  }
-
-  .app-footer a {
-    color: var(--accent-primary, var(--primary-color));
-    text-decoration: none;
-    font-weight: bold;
-    position: relative;
-    transition: all 0.2s ease;
-  }
-
-  .app-footer a::after {
-    content: "";
-    position: absolute;
-    bottom: -2px;
-    left: 0;
-    width: 100%;
-    height: 1px;
-    background-color: var(--accent-primary, var(--primary-color));
-    transform: scaleX(0);
-    transform-origin: right;
-    transition: transform 0.3s ease;
-  }
-
-  .app-footer a:hover {
-    color: var(--primary-light);
-  }
-
-  .app-footer a:hover::after {
-    transform: scaleX(1);
-    transform-origin: left;
-  }
-
-  /* Mobile responsive */
-  @media (max-width: 768px) {
-    .container {
-      padding: 0.75rem;
-    }
-    .feed,
-    .loading-container {
-      gap: 1rem;
-      padding: 0;
-    }
-  }
-
-  @media (max-width: 480px) {
-    .feed,
-    .loading-container {
-      gap: 0.5rem;
-    }
-
-    .container {
-      padding: 0.55rem;
-    }
-
-    @media (max-width: 360px) {
-      .container {
-        padding: 0.5rem;
-      }
-    }
-  }
-  
-  /* Toolbar layout */
-  .toolbar-row {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-    align-items: center;
-    width: 100%;
-    margin: 0.85rem 0 1.2rem;
-  }
-
+  /* Navigation: second header row on tablets, inline on desktop, tab bar on phones. */
   .toolbar {
+    order: 2;
+    flex: 1 0 100%;
     display: flex;
-    flex-direction: row;
-    gap: 0;
-    width: fit-content;
-    max-width: 100%;
-    box-sizing: border-box;
-    grid-column: 2;
-    margin: 0;
     align-items: center;
-    position: relative;
-    padding: 0.38rem;
-    border: 1px solid var(--border-color);
-    border-radius: 20px;
-    corner-shape: squircle;
-    background: var(--bg-surface);
-    box-shadow: var(--shadow-md);
-  }
-  
-  .tabs-container {
-    width: auto;
+    gap: 12px;
     min-width: 0;
-    flex: 0 1 auto;
-    display: flex;
-    justify-content: center;
-    overflow: hidden;
+    padding-bottom: 8px;
   }
 
-  .search-wrapper {
-    width: auto;
-    flex: 0 0 auto;
-    margin-left: .35rem;
-    padding-left: .35rem;
-    border-left: 1px solid var(--border-color);
+  .tabs-container { flex: 1 1 auto; min-width: 0; }
+  .search-wrapper { flex: none; margin-left: auto; }
+
+  @media (min-width: 1160px) {
+    .toolbar { order: 0; flex: 1 1 0; padding-bottom: 0; }
+    .tabs-container { flex: none; }
   }
 
-  .toolbar-view-toggle {
-    display: flex;
-    align-items: center;
-    flex: 0 0 auto;
-    grid-column: 3;
-    justify-self: end;
-  }
-
-  @media (max-width: 767px) {
-    .toolbar-row {
-      display: block;
-      margin: 0.85rem 0 1.2rem;
-    }
+  @media (max-width: 650px) {
+    .feed-heading { padding: 16px 0 12px; }
+    .feed-heading h2 { font-size: 1.625rem; }
+    .feed-summary { display: block; }
+    .feed-summary::before { content: none; }
 
     .toolbar {
-      width: 100%;
+      position: fixed;
+      inset: auto 0 0;
+      gap: 0;
+      min-height: 56px;
+      padding: 3px 6px calc(4px + env(safe-area-inset-bottom));
+      border-top: 1px solid var(--border-color);
+      background: var(--bg-bar);
+      -webkit-backdrop-filter: saturate(180%) blur(20px);
+      backdrop-filter: saturate(180%) blur(20px);
     }
 
-    .tabs-container {
-      flex: 1 1 auto;
-    }
+    .tabs-container { margin-right: 48px; }
 
-    .toolbar-view-toggle {
-      height: 0;
-    }
-  }
-  @media (max-width: 650px) {
-    .toolbar { padding: 6px; }
-    .tabs-container {
-      flex: 1 1 auto;
-      margin-right: 48px;
-      overflow: visible;
-    }
-    /* Retain the tabs' intrinsic height while removing them from focus/accessibility. */
-    .search-expanded .tabs-container { visibility: hidden; }
     .search-wrapper {
       position: absolute;
-      left: calc(100% - 51px);
+      left: calc(100% - 52px);
       right: 6px;
       margin: 0;
-      padding: 0;
-      border: 0;
-      transition: left .24s ease;
     }
-    .search-expanded .search-wrapper { left: 6px; }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .search-wrapper { transition: none; }
+
+    /* Search moves to the top so the keyboard never covers the field or results. */
+    .toolbar.search-expanded {
+      inset: 0 0 auto;
+      padding: calc(3px + env(safe-area-inset-top)) 6px 4px;
+      border-top: 0;
+      border-bottom: 1px solid var(--border-color);
+      background: var(--bg-base);
+    }
+
+    /* Retain the tabs' intrinsic height while removing them from focus/accessibility. */
+    .search-expanded .tabs-container { visibility: hidden; }
+    .search-expanded .search-wrapper { left: 8px; right: 8px; }
+
+    /* The map fills the space between the bars, like a native map screen. */
+    .map-page { padding: 0 0 var(--tabbar-height); }
+    .map-page .app-footer { display: none; }
   }
 </style>

@@ -122,6 +122,23 @@ test("a failed comment keeps the draft and reports the failure", async ({ page }
   await expect(page.getByRole("button", { name: /send/i })).toBeEnabled();
 });
 
+test("a background refresh keeps the comment being typed", async ({ page }) => {
+  test.setTimeout(60_000);
+  let likes = 1;
+  await page.route("**/api/incidents?*", (route) =>
+    route.fulfill({ json: incidents("live", 3).map((incident) => ({ ...incident, timestamp: "2026-01-05 08:00:00", likes })) }),
+  );
+  await gotoApp(page);
+  const card = page.locator(".post").first();
+  await card.getByRole("button", { name: /^Comment/i }).click();
+  const input = page.getByPlaceholder("Write a comment...");
+  await input.fill("Right lane still blocked");
+  // Someone else likes the incident; the 20 s refresh then replaces the post.
+  likes = 7;
+  await expect(card.locator(".like-button")).toContainText("7", { timeout: 30_000 });
+  await expect(input).toHaveValue("Right lane still blocked");
+});
+
 test("a failed like restores the count and marks the button", async ({ page }) => {
   await page.route("**/api/incidents/*/like", (route) => route.fulfill({ status: 500, body: "nope" }));
   await gotoApp(page);
@@ -149,6 +166,19 @@ test.describe("touch", () => {
       target.dispatchEvent(new TouchEvent("touchcancel", { touches: [], bubbles: true }));
     });
     await expect(page.locator(".swipe-indicator")).toHaveCount(0);
+  });
+
+  test("dragging sideways inside the comments sheet does not switch views", async ({ page }) => {
+    await gotoApp(page);
+    await page.locator(".post").first().getByRole("button", { name: /^Comment/ }).click();
+    await page.locator("dialog .sheet-content").evaluate((target) => {
+      const touch = (x) => new Touch({ identifier: 1, target, clientX: x, clientY: 300 });
+      target.dispatchEvent(new TouchEvent("touchstart", { touches: [touch(300)], bubbles: true }));
+      target.dispatchEvent(new TouchEvent("touchmove", { touches: [touch(100)], bubbles: true }));
+      target.dispatchEvent(new TouchEvent("touchend", { touches: [], bubbles: true }));
+    });
+    await expect(page.locator(".feed")).toBeVisible();
+    await expect(page.locator(".incidents-table")).toHaveCount(0);
   });
 });
 

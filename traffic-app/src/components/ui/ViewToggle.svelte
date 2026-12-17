@@ -1,9 +1,7 @@
 <script>
     import { fade } from "../../utils/motion.js";
-    import ChevronLeft from "lucide-svelte/icons/chevron-left";
-    import ChevronRight from "lucide-svelte/icons/chevron-right";
     import LayoutGrid from "lucide-svelte/icons/layout-grid";
-    import LayoutList from "lucide-svelte/icons/layout-list";
+    import LayoutList from "lucide-svelte/icons/list";
     import { createEventDispatcher } from "svelte";
     import { t } from "../../utils/i18n.js";
 
@@ -19,26 +17,14 @@
 </script>
 
 {#if swipeIndicator}
-    <div class="swipe-indicator {swipeDirection}" in:fade={{ duration: 150 }}>
-        <div class="swipe-content">
-            <span class="swipe-icon">
-                {#if swipeDirection === "left"}
-                    <ChevronLeft size={32} />
-                {:else}
-                    <ChevronRight size={32} />
-                {/if}
-            </span>
-            <span class="swipe-label">
-                {swipeDirection === "left" ? t("view.tableView") : t("view.cardView")}
-            </span>
-            <span class="swipe-icon-secondary">
-                {#if swipeDirection === "left"}
-                    <LayoutList size={20} />
-                {:else}
-                    <LayoutGrid size={20} />
-                {/if}
-            </span>
-        </div>
+    <div class="swipe-indicator {swipeDirection}" in:fade={{ duration: 150 }} aria-hidden="true">
+        {#if swipeDirection === "left"}
+            <LayoutList size={24} />
+            {t("view.tableView")}
+        {:else}
+            <LayoutGrid size={24} />
+            {t("view.cardView")}
+        {/if}
     </div>
 {/if}
 
@@ -50,7 +36,7 @@
         aria-pressed={!condensedView}
         aria-label={t("view.expandToCardView")}
     >
-        <LayoutGrid size={15} strokeWidth={1.8} />
+        <LayoutGrid size={17} />
         <span>{t("view.cards")}</span>
     </button>
     <button
@@ -60,7 +46,7 @@
         aria-pressed={condensedView}
         aria-label={t("view.condenseToTableView")}
     >
-        <LayoutList size={15} strokeWidth={1.8} />
+        <LayoutList size={17} />
         <span>{t("view.table")}</span>
     </button>
 </div>
@@ -69,151 +55,63 @@
     .swipe-indicator {
         position: fixed;
         top: 50%;
+        z-index: 90;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 6px;
+        padding: 16px 20px;
         transform: translateY(-50%);
-        background: var(--bg-surface-elevated);
-        border: 1px solid var(--border-color);
-        color: var(--text-main);
-        padding: 0;
-        border-radius: 24px;
-        corner-shape: squircle;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        z-index: 100;
-        pointer-events: none;
+        border-radius: var(--radius-lg);
+        background: var(--bg-surface);
         box-shadow: var(--shadow-md);
-        width: 120px;
-        height: 100px;
-        text-align: center;
-        opacity: 1;
+        font-size: 0.8125rem;
+        font-weight: 600;
+        pointer-events: none;
     }
 
-    .swipe-indicator.left {
-        right: 20px;
-        animation: slideInRight 0.3s var(--ease-out) forwards;
-    }
-
-    .swipe-indicator.right {
-        left: 20px;
-        animation: slideInLeft 0.3s var(--ease-out) forwards;
-    }
-
-    .swipe-content {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        gap: 0.5rem;
-        height: 100%;
-        justify-content: center;
-    }
-
-    .swipe-icon {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        color: rgba(255, 255, 255, 0.95);
-    }
-
-    .swipe-label {
-        font-size: 0.85rem;
-        font-family: var(--font-mono);
-        font-weight: normal;
-        letter-spacing: 0.5px;
-        text-transform: uppercase;
-        color: var(--accent-primary);
-    }
-
-    .swipe-icon-secondary {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        color: rgba(255, 255, 255, 0.5);
-        margin-top: -0.25rem;
-    }
+    .swipe-indicator.left { right: 20px; }
+    .swipe-indicator.right { left: 20px; }
 
     .view-toggle {
-        display: inline-grid;
-        grid-template-columns: repeat(2, auto);
-        gap: 0.2rem;
-        padding: 0.25rem;
-        background: var(--bg-surface-elevated);
-        border: 1px solid var(--border-color);
-        border-radius: 14px;
-        corner-shape: squircle;
-        box-shadow: var(--shadow-sm);
+        display: flex;
+        flex: none;
+        gap: 2px;
+        padding: 2px;
+        border-radius: 10px;
+        background: var(--fill);
     }
 
-    .view-toggle button {
-        min-height: 34px;
-        padding: 0.38rem 0.7rem;
-        display: inline-flex;
+    button {
+        position: relative;
+        display: flex;
         align-items: center;
         justify-content: center;
-        gap: 0.38rem;
-        border: 1px solid transparent;
-        border-radius: 10px;
-        corner-shape: squircle;
+        gap: 6px;
+        min-height: 32px;
+        padding: 0 12px;
+        border: 0;
+        border-radius: 8px;
         background: transparent;
-        color: var(--text-muted);
-        font: inherit;
-        font-size: 0.75rem;
+        color: var(--text-main);
+        font-size: 0.8125rem;
         font-weight: 500;
         cursor: pointer;
-        transition: color .2s ease, background .2s ease, border-color .2s ease, box-shadow .2s ease;
+        transition: background 0.18s ease;
     }
 
-    .view-toggle button:hover:not(.active) {
-        color: var(--text-main);
-        background: var(--primary-lightest);
-    }
+    button::after { content: ""; position: absolute; inset: -6px 0; }
+    button:hover:not(.active) { background: var(--hover-bg); }
+    button.active { background: var(--segment-active); box-shadow: var(--shadow-sm); font-weight: 600; }
 
-    .view-toggle button.active {
-        color: var(--accent-primary);
-        background: var(--bg-surface);
-        border-color: color-mix(in srgb, var(--accent-primary) 30%, var(--border-color));
-        box-shadow: 0 2px 8px rgba(0,0,0,.1);
-    }
-
-    .view-toggle button:focus-visible {
-        outline: 2px solid var(--accent-primary);
-        outline-offset: 2px;
-    }
-
-    @keyframes slideInRight {
-        from {
-            opacity: 0;
-            transform: translate(16px, -50%);
-        }
-        to {
-            opacity: 0.95;
-            transform: translate(0, -50%);
-        }
-    }
-
-    @keyframes slideInLeft {
-        from {
-            opacity: 0;
-            transform: translate(-16px, -50%);
-        }
-        to {
-            opacity: 0.95;
-            transform: translate(0, -50%);
-        }
-    }
-
-    @media (max-width: 768px) {
-        .swipe-indicator {
-            width: 100px;
-            height: 84px;
-        }
-
-        .view-toggle button {
-            padding-inline: 0.58rem;
-        }
-
-        .view-toggle {
-            display: none;
+    @media (max-width: 650px) {
+        button { width: 44px; padding: 0; }
+        button span {
+            position: absolute;
+            width: 1px;
+            height: 1px;
+            overflow: hidden;
+            clip-path: inset(50%);
         }
     }
 </style>

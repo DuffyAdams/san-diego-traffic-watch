@@ -39,6 +39,7 @@
 <script>
     import { onMount, onDestroy, tick } from "svelte";
     import IncidentIcon from "../shared/IncidentIcon.svelte";
+    import { incidentColor } from "../../utils/incidentAppearance.js";
     import { pageVisible } from "../../stores/pageActivity.js";
     import { t } from "../../utils/i18n.js";
     import { shareableMap } from "../../utils/shareImage.js";
@@ -47,15 +48,12 @@
     export let latitude = null;
     export let longitude = null;
     export let type = "Incident";
-    export let active = false;
     export let deferActivation = false;
     export let darkMode = true;
 
     $: if (map) applyMapTheme(map, darkMode);
 
-    const MINI_MAP_ZOOM = 14.35;
-    const MINI_MAP_PITCH = 58;
-    const MINI_MAP_BEARING = -22;
+    const MINI_MAP_ZOOM = 13.6;
     const ACTIVATION_DELAY_MS = 250;
     const DEACTIVATION_DELAY_MS = 700;
     let shell;
@@ -84,51 +82,6 @@
     let isDestroyed = false;
     let initRequestId = 0;
     let lastCoordinateKey = "";
-
-    const incidentColors = {
-        "Traffic Hazard": "#fbbf24",
-        "Traffic Collision": "#ef4444",
-        "Car Fire": "#f97316",
-        "Report of Fire": "#f97316",
-        Fatality: "#991b1b",
-        "Hit and Run No Injuries": "#dc2626",
-        "Road Closure": "#374151",
-        Construction: "#f59e0b",
-        "Debris From Vehicle": "#9ca3af",
-        "Debris from Vehicle": "#9ca3af",
-        "Live or Dead Animal": "#a78bfa",
-        "Animal Hazard": "#a78bfa",
-        "Defective Traffic Signals": "#eab308",
-        JUMPER: "#8b5cf6",
-        SPINOUT: "#06b6d4",
-        "Wrong Way Driver": "#ec4899",
-        "SIG Alert": "#dc2626",
-        "Aircraft Emergency": "#3b82f6",
-        "Provide Traffic Control": "#6366f1",
-        Maintenance: "#6b7280",
-        "Road Conditions": "#84cc16",
-        "Traffic Break": "#0ea5e9",
-        "NO DETAIL ACCIDENT": "#ef4444",
-        "MINOR INJURY ACCIDENT": "#ef4444",
-        "SERIOUS INJURY ACCIDENT": "#dc2626",
-        "MISD HIT/RUN": "#ef4444",
-        "HIT AND RUN REPORT": "#ef4444",
-        "HAZARDOUS CONDITION": "#fbbf24",
-        "BURGLARY ALARM": "#3b82f6",
-        BATTERY: "#8b5cf6",
-        "PRISONER IN CUSTODY": "#374151",
-        "DISTURBING PEACE": "#6366f1",
-        "DISTURBING PEACE W/VIOLENCE": "#6366f1",
-        "REPORT OF DEATH": "#000000",
-        "MENTAL CASE": "#ec4899",
-        Medical: "#ef4444",
-        MEDICAL: "#ef4444",
-        "Traffic Accident (L1)": "#f59e0b",
-        "Traffic Accident FWY": "#f59e0b",
-        "Vehicle Fire": "#f97316",
-    };
-
-    $: markerColor = incidentColors[type] || "#fbbf24";
 
     const miniMapInstance = {
         deactivate() {
@@ -284,8 +237,6 @@
                 style: themedMapStyle(getStyle(), darkMode),
                 center: [longitude, latitude],
                 zoom: MINI_MAP_ZOOM,
-                pitch: MINI_MAP_PITCH,
-                bearing: MINI_MAP_BEARING,
                 interactive: false,
                 attributionControl: false,
                 fadeDuration: 0,
@@ -634,18 +585,11 @@
 
 <div
     class="mini-map-shell"
-    class:loading={(phase === "idle" || phase === "mounting") && isNearViewport && $pageVisible}
     class:pending={phase !== "ready"}
     bind:this={shell}
     use:shareableMap={() => phase === "ready" ? map : null}
-    style="--marker-color: {markerColor};"
+    style="--marker-color: {incidentColor(type)};"
 >
-    <div
-        class:ready={phase === "ready"}
-        class="mini-map-fallback"
-        aria-hidden="true"
-    >
-    </div>
     {#if hasMapSlot(phase)}
         <div
             class:ready={phase === "ready"}
@@ -653,12 +597,8 @@
             bind:this={mapContainer}
         ></div>
     {/if}
-    <div
-        class:active={active && isNearViewport && $pageVisible}
-        class="mini-incident-icon"
-        title={type}
-    >
-        <IncidentIcon {type} />
+    <div class="mini-incident-icon" aria-hidden="true">
+        <IncidentIcon {type} size={15} />
     </div>
     {#if phase !== "ready"}
         <div class="mini-map-status" class:visually-hidden={phase !== "unavailable"} role="status">
@@ -676,148 +616,41 @@
         background: var(--map-placeholder);
     }
 
-    .mini-map-fallback,
     .mini-map {
         position: absolute;
         inset: 0;
-        width: 100%;
-        height: 100%;
-    }
-
-    /* A neutral placeholder matches the selected theme while tiles load. */
-    .mini-map-fallback {
-        background: var(--map-placeholder);
-        filter: none;
-        transform: scale(1.1);
-        opacity: 0.8;
-        transition: opacity 320ms ease;
-        pointer-events: none;
-    }
-
-    .mini-map-fallback.ready {
         opacity: 0;
+        transition: opacity 280ms ease;
     }
 
-    .mini-map-shell.loading::after {
-        content: "";
-        position: absolute;
-        inset: 0;
-        z-index: 1;
-        pointer-events: none;
-        background: linear-gradient(
-            105deg,
-            transparent 20%,
-            rgb(176 198 230 / 7%) 48%,
-            transparent 76%
-        );
-        animation: miniMapShimmer 2.4s ease-in-out infinite;
-    }
-
-    .mini-map {
-        background: var(--map-placeholder);
-        opacity: 0;
-        transition: opacity 320ms ease;
-        z-index: 1;
-    }
-
-    .mini-map.ready {
-        opacity: 1;
-    }
+    .mini-map.ready { opacity: 1; }
 
     .mini-map-status {
         position: absolute;
-        left: 50%;
-        bottom: 18px;
-        transform: translateX(-50%);
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        padding: 7px 11px;
-        border: 1px solid var(--border-color);
-        border-radius: 999px;
-        background: var(--bg-surface);
+        inset: 0;
+        display: grid;
+        place-items: center;
         color: var(--text-muted);
-        font-size: 11px;
-        font-weight: 500;
-        line-height: 1;
-        letter-spacing: 0.02em;
-        white-space: nowrap;
-        z-index: 3;
-        pointer-events: none;
-    }
-
-    .visually-hidden {
-        width: 1px;
-        height: 1px;
-        padding: 0;
-        margin: -1px;
-        overflow: hidden;
-        clip-path: inset(50%);
-        white-space: nowrap;
-        border: 0;
-    }
-
-    .pending .mini-incident-icon {
-        opacity: 0;
-    }
-
-    .pending .mini-incident-icon.active::before {
-        animation: none;
+        font-size: 0.8125rem;
     }
 
     .mini-incident-icon {
         position: absolute;
         left: 50%;
         top: 50%;
-        width: 22px;
-        height: 22px;
-        transform: translate(-50%, -50%);
-        border-radius: 50%;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        color: #ffffff;
-        background: var(--marker-color);
-        border: 2px solid #ffffff;
-        box-shadow:
-            0 0 0 4px color-mix(in srgb, var(--marker-color) 20%, transparent),
-            var(--shadow-sm);
         z-index: 2;
-        transition: opacity 240ms ease;
-    }
-
-    .mini-incident-icon :global(svg) {
-        width: 13px;
-        height: 13px;
-        stroke-width: 2.5;
-    }
-
-    .mini-incident-icon.active::before {
-        content: "";
-        position: absolute;
-        inset: -6px;
-        border: 2px solid var(--marker-color);
+        width: 30px;
+        height: 30px;
+        display: grid;
+        place-items: center;
+        transform: translate(-50%, -50%);
+        border: 2px solid #fff;
         border-radius: 50%;
-        pointer-events: none;
-        opacity: .35;
+        background: var(--marker-color);
+        color: #fff;
+        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+        transition: opacity 200ms ease;
     }
 
-    @keyframes miniMapShimmer {
-        from { transform: translateX(-100%); }
-        to { transform: translateX(100%); }
-    }
-
-    @media (prefers-reduced-motion: reduce) {
-        .mini-map-shell.loading::after,
-        .mini-incident-icon.active::before {
-            animation: none;
-        }
-
-        .mini-map,
-        .mini-map.ready,
-        .mini-incident-icon,
-        .mini-map-fallback {
-            transition: none;
-        }
-    }
+    .pending .mini-incident-icon { opacity: 0; }
 </style>

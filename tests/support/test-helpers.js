@@ -20,6 +20,12 @@ export async function gotoApp(page) {
   });
 }
 
+export async function searchIncidents(page, query) {
+  const toggle = page.locator(".search-toggle");
+  if (await toggle.getAttribute("aria-expanded") !== "true") await toggle.click();
+  await page.getByRole("searchbox").fill(query);
+}
+
 export function capturePageErrors(page, errors) {
   page.on("console", (message) => {
     if (message.type() === "error") {

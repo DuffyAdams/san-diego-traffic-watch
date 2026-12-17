@@ -14,53 +14,40 @@
     import Siren from "lucide-svelte/icons/siren";
     import Heart from "lucide-svelte/icons/heart";
 
+    import { incidentCategory } from "../../utils/incidentAppearance.js";
+
     export let type;
     export let size = 16;
     export let fill = "none";
     export let color = "currentColor";
 
-    const iconMap = {
-        "Aircraft Emergency": Plane,
-        "Animal Hazard": PawPrint,
-        "Assist CT with Maintenance": Wrench,
-        "Road Closure": Ban,
-        "Car Fire": Flame,
-        Construction: Cone,
-        "Defective Traffic Signals": Cone,
-        Fatality: Skull,
-        "Hit and Run No Injuries": Car,
-        JUMPER: TriangleAlert,
-        "Live or Dead Animal": PawPrint,
-        Maintenance: Wrench,
-        "Debris From Vehicle": TriangleAlert,
-        "Provide Traffic Control": ShieldAlert,
-        "Report of Fire": Flame,
-        "Request CalTrans Notify": ShieldAlert,
-        "Road Conditions": TriangleAlert,
-        "SIG Alert": Megaphone,
-        SPINOUT: Car,
-        "Traffic Break": ShieldAlert,
-        "Traffic Collision": Car,
-        "Traffic Hazard": TriangleAlert,
-        "Wrong Way Driver": TriangleAlert,
-        // Police
-        "AUTO THEFT": Car,
-        "MISD HIT/RUN": Car,
-        VANDALISM: TriangleAlert,
-        ROBBERY: TriangleAlert,
-        "SUICIDE-THREATS": TriangleAlert,
-        "DISTURBING PEACE": Megaphone,
-        "REPORT OF DEATH": Skull,
-        "PRISONER IN CUSTODY": ShieldAlert,
-        "MENTAL CASE": TriangleAlert,
-        // Fire
-        MEDICAL: Heart,
-        "STRUCTURE FIRE": Flame,
-        "VEGETATION FIRE": Flame,
-        "TRAFFIC ACCIDENT": Car,
+    // Types with a clearer symbol than their category; matched in any case.
+    const iconByType = {
+        "aircraft emergency": Plane,
+        fatality: Skull,
+        "report of death": Skull,
+        "sig alert": Megaphone,
+        "disturbing peace": Megaphone,
+        "defective traffic signals": Cone,
+        construction: Cone,
+        "provide traffic control": ShieldAlert,
+        "traffic break": ShieldAlert,
+        "auto theft": Car,
+        "abandoned vehicle": Car,
+    };
+    const iconByCategory = {
+        collision: Car,
+        fire: Flame,
+        medical: Heart,
+        hazard: TriangleAlert,
+        closure: Ban,
+        police: Siren,
+        animal: PawPrint,
+        roadwork: Wrench,
+        other: Siren,
     };
 
-    $: Icon = iconMap[type] || Siren;
+    $: Icon = iconByType[(type || "").toLowerCase()] || iconByCategory[incidentCategory(type)];
 </script>
 
 <svelte:component this={Icon} {size} {fill} {color} />

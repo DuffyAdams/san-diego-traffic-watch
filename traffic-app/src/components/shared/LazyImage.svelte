@@ -59,70 +59,26 @@
             on:load={() => (status = "loaded")}
             on:error={() => (status = "failed")}
         />
-        {#if status === "loading"}
-            <div class="image-loading-overlay"></div>
-        {/if}
     </div>
 {/if}
 
 <style>
-    .image-shell {
-        position: relative;
+    .image-shell,
+    .image-placeholder {
         width: 100%;
         height: 100%;
         overflow: hidden;
-        border-radius: inherit;
-        background: #0f172a;
+        background: var(--map-placeholder);
     }
 
     .lazy-image {
+        display: block;
         width: 100%;
         height: 100%;
         object-fit: cover;
-        display: block;
-        filter: blur(18px);
-        transform: scale(1.04);
-        opacity: 0.72;
-        transition:
-            filter 280ms ease,
-            opacity 280ms ease,
-            transform 280ms ease;
+        opacity: 0;
+        transition: opacity 240ms ease;
     }
 
-    .lazy-image.loaded {
-        filter: blur(0);
-        transform: scale(1);
-        opacity: 1;
-    }
-
-    .image-loading-overlay {
-        position: absolute;
-        inset: 0;
-        background: linear-gradient(
-            90deg,
-            rgba(255, 255, 255, 0.04) 0%,
-            rgba(255, 255, 255, 0.12) 50%,
-            rgba(255, 255, 255, 0.04) 100%
-        );
-        background-size: 200% 100%;
-        animation: shimmer 1.5s infinite;
-        pointer-events: none;
-    }
-
-    .image-placeholder {
-        background: linear-gradient(90deg, #f0f0f0 25%, #e0e0e0 50%, #f0f0f0 75%);
-        background-size: 200% 100%;
-        animation: shimmer 1.5s infinite;
-        border-radius: 8px;
-        corner-shape: squircle;
-    }
-
-    @keyframes shimmer {
-        0% {
-            background-position: -200% 0;
-        }
-        100% {
-            background-position: 200% 0;
-        }
-    }
+    .lazy-image.loaded { opacity: 1; }
 </style>

@@ -29,7 +29,7 @@
             aria-label={tab.label}
             on:click={() => dispatch("changeSource", tab.value)}
         >
-            <svelte:component this={tab.icon} size={15} strokeWidth={2.2} />
+            <svelte:component this={tab.icon} size={20} strokeWidth={activeSource === tab.value ? 2.3 : 1.9} />
             <span>{tab.label}</span>
         </button>
     {/each}
@@ -39,76 +39,65 @@
     .source-tabs {
         display: flex;
         align-items: center;
-        gap: 0.3rem;
-        width: 100%;
-        overflow-x: auto;
-        scrollbar-width: none;
+        gap: 2px;
+        padding: 2px;
+        border-radius: 10px;
+        background: var(--fill);
     }
-
-    .source-tabs::-webkit-scrollbar { display: none; }
 
     .source-tab {
         min-height: 40px;
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        gap: 0.42rem;
-        flex: 0 0 auto;
-        padding: 0.55rem 0.78rem;
-        color: var(--text-muted);
-        white-space: nowrap;
+        gap: 7px;
+        flex: 1 1 auto;
+        padding: 0 14px;
+        border: 0;
+        border-radius: 8px;
         background: transparent;
-        border: 1px solid transparent;
-        border-radius: 13px;
-        corner-shape: squircle;
-        font-size: 0.8rem;
-        font-weight: 550;
+        color: var(--text-main);
+        font-size: 0.875rem;
+        font-weight: 500;
+        white-space: nowrap;
         cursor: pointer;
-        transition: color .2s, background .2s, border-color .2s, transform .25s var(--ease-out);
+        transition: background 0.18s ease;
     }
 
-    .source-tab:hover {
-        color: var(--text-main);
-        background: var(--hover-bg);
-    }
+    .source-tab :global(svg) { width: 17px; height: 17px; flex: none; }
+    .source-tab:hover:not(.active) { background: var(--hover-bg); }
+    .source-tab.active { background: var(--segment-active); box-shadow: var(--shadow-sm); font-weight: 600; }
 
-    .source-tab.active {
-        color: var(--text-main);
-        background: var(--bg-surface-elevated);
-        border-color: var(--border-color);
-        box-shadow: var(--shadow-sm);
-    }
-
-    .source-tab:active { transform: scale(.97); }
-    .source-tab :global(svg) { transition: color 180ms ease; }
-    .source-tab.active :global(svg) {
-        color: var(--accent-primary);
-        animation: select-source 240ms var(--ease-out);
-    }
-
-    @keyframes select-source {
-        from { transform: translateY(3px); }
-        to { transform: translateY(0); }
-    }
-
+    /* Phones: a native-style tab bar, icon over label, tint marks the selection. */
     @media (max-width: 650px) {
         .source-tabs {
             display: grid;
             grid-template-columns: repeat(5, minmax(0, 1fr));
             align-items: stretch;
             gap: 0;
-            overflow: visible;
+            width: 100%;
+            padding: 0;
+            border-radius: 0;
+            background: transparent;
         }
+
         .source-tab {
             min-width: 0;
-            min-height: 44px;
+            min-height: 48px;
             flex-direction: column;
-            gap: .25rem;
-            padding: .5rem .125rem;
+            gap: 2px;
+            padding: 4px 1px;
+            color: var(--text-muted);
+            /* Five labels share the width, so growth stops before words break. */
+            font-size: min(0.6875rem, 13px);
+            line-height: 1.25;
             white-space: normal;
             overflow-wrap: anywhere;
         }
+
         .source-tab span { max-width: 100%; }
-        .source-tab :global(svg) { flex-shrink: 0; }
+        .source-tab :global(svg) { width: 22px; height: 22px; }
+        .source-tab:hover:not(.active) { background: transparent; }
+        .source-tab.active { background: transparent; box-shadow: none; color: var(--accent-primary); }
     }
 </style>

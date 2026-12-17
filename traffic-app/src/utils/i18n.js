@@ -21,11 +21,7 @@ const messages = {
     },
     header: {
       brandTitle: "San Diego Watch",
-      brandSubtitle: "",
-      feedStatus: ({ time }) => time,
-      monitoringIncidents: "",
       systemDiagnostics: "Stats",
-      statistics: "Stats",
       switchToLightMode: "Switch to light mode",
       switchToDarkMode: "Switch to dark mode",
       enableAccessibilityMode: "Enable accessibility mode",
@@ -38,6 +34,18 @@ const messages = {
       sheriff: "Sheriff",
       fire: "Fire",
       map: "Map",
+      selectedLabel: "Active filters",
+      remove: ({ name }) => `Remove filter: ${name}`,
+      clearAll: "Clear filters",
+    },
+    feed: {
+      CHP: { title: "Traffic incidents", agency: "California Highway Patrol" },
+      SDPD: { title: "Police incidents", agency: "San Diego Police Department" },
+      SDSO: { title: "Sheriff incidents", agency: "San Diego County Sheriff" },
+      SDFD: { title: "Fire and medical", agency: "San Diego Fire-Rescue" },
+      updated: ({ time }) => `Updated ${time}`,
+      updating: "Updating…",
+      offline: "Offline",
     },
     table: {
       type: "Type",
@@ -56,27 +64,38 @@ const messages = {
       expandToCardView: "Expand to card view",
       condenseToTableView: "Condense to table view",
       cards: "Cards",
-      table: "Table",
+      table: "List",
     },
     actions: {
       like: "Like",
       comment: "Comment",
       share: "Share",
       send: "Send",
-      details: "Details",
-      viewRawDetails: "View raw details",
-      rawEventDetails: "Raw event details",
+      dispatchDetails: "Dispatch details",
+      showOnMap: "Show on map",
+      showLocationOnMap: ({ location }) => `Show ${location} on map`,
+      more: "More",
+      less: "Less",
+      reset: "Reset",
       resetTypeFilters: "Reset type filters",
       resetLocationFilters: "Reset location filters",
       closeComments: "Close comments",
-      expandDescription: "Expand description",
-      collapseDescription: "Collapse description",
+      expandDescription: "More: expand description",
+      collapseDescription: "Less: collapse description",
     },
     comments: {
-      title: ({ count }) => `Comments (${formatNumber(count)})`,
+      title: ({ count }) => (count ? `Comments (${formatNumber(count)})` : "Comments"),
       empty: "Be the first to comment.",
       placeholder: "Write a comment...",
       submitFailed: "Failed to submit comment.",
+    },
+    severity: {
+      1: "Minor",
+      2: "Low",
+      3: "Moderate",
+      4: "High",
+      5: "Critical",
+      label: ({ level }) => `${level} severity`,
     },
     status: {
       active: "Active",
@@ -141,7 +160,10 @@ const messages = {
       noIncidentsSubtitle: "Check back soon for updates.",
       noSearchTitle: "No incidents match your search.",
       noSearchSubtitle: "Try adjusting your query or loading more posts.",
-      moreIncidentsAvailable: "More incidents available",
+      moreIncidentsAvailable: "Load more",
+      loadingMore: "Loading…",
+      noFilteredTitle: "No incidents match these filters.",
+      noFilteredSubtitle: "Clear the filters to see everything from this source.",
       loadMoreFailed: "Couldn't load more incidents. Tap to try again.",
       loadIncidentsUnavailable: "Unable to load incidents at this time.",
       mapLoadFailed: "The map couldn't load. Check your connection and reload the page.",
@@ -164,10 +186,10 @@ const messages = {
       invalidIncidentData: "Received invalid data from server.",
       failedLoadIncidentStats: "Failed to load incident statistics.",
       viewUnavailable: "Table view couldn't load. Showing cards instead.",
-      failedLikePost: "Failed to like post. Please try again.",
-      failedUnlikePost: "Failed to unlike post. Please try again.",
-      commentLimitReached: "You can only leave 2 comments per post.",
-      commentAdded: "Comment added successfully!",
+      failedLikePost: "Couldn't save your like. Please try again.",
+      failedUnlikePost: "Couldn't remove your like. Please try again.",
+      commentLimitReached: "You can leave up to 2 comments per incident.",
+      commentAdded: "Comment added.",
       failedSubmitComment: "Failed to submit comment. Please try again.",
       newIncidents: ({ count }) => `${formatNumber(count)} new ${pluralize("incident", count)}`,
     },
@@ -210,11 +232,50 @@ function pluralize(singular, count, plural = `${singular}s`) {
   return Math.abs(Number(count)) === 1 ? singular : plural;
 }
 
-function toDate(value) {
+// The API stores San Diego wall-clock times without an offset. Reading them with
+// `new Date()` used the visitor's own time zone, so anyone outside Pacific time
+// saw incidents hours off, and older Safari rejected the format entirely.
+export const APP_TIME_ZONE = "America/Los_Angeles";
+const ZONELESS_TIMESTAMP = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?$/;
+const parsedTimestamps = new Map();
+
+function pacificOffset(time) {
+  const parts = Object.fromEntries(
+    getFormatter("DateTimeFormat", {
+      timeZone: APP_TIME_ZONE, hourCycle: "h23", numberingSystem: "latn", calendar: "gregory",
+      year: "numeric", month: "numeric", day: "numeric",
+      hour: "numeric", minute: "numeric", second: "numeric",
+    }).formatToParts(time).map(({ type, value }) => [type, Number(value)]),
+  );
+  return Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second) - time;
+}
+
+function parseTime(value) {
+  const match = ZONELESS_TIMESTAMP.exec(value);
+  if (!match) return new Date(value).getTime();
+  const [year, month, day, hour, minute, second = 0] = match.slice(1).map((part) => Number(part ?? 0));
+  const wallClock = Date.UTC(year, month - 1, day, hour, minute, second);
+  // The second pass settles times near a daylight-saving change.
+  const estimate = wallClock - pacificOffset(wallClock);
+  return wallClock - pacificOffset(estimate);
+}
+
+/** Parse an API timestamp; returns null when it is missing or malformed. */
+export function toDate(value) {
   if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value;
   if (!value) return null;
-  const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime()) ? null : parsed;
+  if (typeof value !== "string") return toDate(new Date(value));
+  if (!parsedTimestamps.has(value)) {
+    if (parsedTimestamps.size >= 1000) parsedTimestamps.delete(parsedTimestamps.keys().next().value);
+    parsedTimestamps.set(value, parseTime(value));
+  }
+  const time = parsedTimestamps.get(value);
+  return Number.isNaN(time) ? null : new Date(time);
+}
+
+/** Milliseconds for sorting; unknown times sort last in newest-first lists. */
+export function timestampValue(value) {
+  return toDate(value)?.getTime() ?? 0;
 }
 
 export function initializeLocale(preferredLocale) {
@@ -256,7 +317,7 @@ function getFormatter(kind, options) {
 export function formatDateTime(value, options = {}) {
   const date = toDate(value);
   if (!date) return "";
-  return getFormatter("DateTimeFormat", options).format(date);
+  return getFormatter("DateTimeFormat", { timeZone: APP_TIME_ZONE, ...options }).format(date);
 }
 
 export function formatNumber(value, options = {}) {
@@ -291,13 +352,12 @@ export function formatRelativeTimeFromNow(value, options = {}) {
   });
 }
 
+/** San Diego calendar day as YYYY-MM-DD. */
 export function formatDateKey(value) {
   const date = toDate(value);
   if (!date) return "";
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
+  return new Date(date.getTime() + pacificOffset(Math.floor(date.getTime() / 1000) * 1000))
+    .toISOString().slice(0, 10);
 }
 
 export function compareText(a, b) {

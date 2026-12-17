@@ -59,7 +59,7 @@ test("a slow refresh is cancelled when the source filter changes", async ({ page
   const pending = new Promise(resolve => { started = resolve; });
   await page.route("**/api/incidents?*", async route => {
     const url = new URL(route.request().url());
-    if (!url.searchParams.has("source")) {
+    if (url.searchParams.get("source") === "CHP") {
       started();
       await new Promise(resolve => { release = resolve; });
       await route.fulfill({ json: [{ incident_no: "stale", timestamp: new Date().toISOString(),
@@ -194,7 +194,7 @@ for (const view of ["cards", "table"]) {
     // Both return trips use the existing response cache without wiping the page.
     await page.getByRole("button", { name: "SDPD", exact: true }).click();
     await expect(page.locator(feedSelector)).toContainText("Updated police incident");
-    await page.getByRole("button", { name: "All", exact: true }).click();
+    await page.getByRole("button", { name: "Traffic", exact: true }).click();
     await expect(page.locator(feedSelector)).toContainText("Downtown");
     expect(await originalHeader.evaluate(node => node.getBoundingClientRect().top)).toBe(headerTop);
     expect(documentRequests).toBe(0);
