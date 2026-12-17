@@ -1,10 +1,10 @@
 <script>
-    import { createEventDispatcher } from "svelte";
+    import { createEventDispatcher, tick } from "svelte";
     import ChevronDown from "lucide-svelte/icons/chevron-down";
     import MapIcon from "lucide-svelte/icons/map";
     import { fade, slide } from "../../utils/motion.js";
     import { highlightFuzzy } from "../../utils/helpers.js";
-    import { formatIncidentType, incidentArea } from "../../utils/incidentAppearance.js";
+    import { formatIncidentType, incidentArea, isSigAlert } from "../../utils/incidentAppearance.js";
     import { mapPanTo } from "../../stores/appStore.js";
     import { t } from "../../utils/i18n.js";
     import ActiveStatus from "../shared/ActiveStatus.svelte";
@@ -24,6 +24,7 @@
     export let onSubmitComment = () => {};
 
     const dispatch = createEventDispatcher();
+    let table;
 
     const hasCoordinates = (post) => post.latitude != null && post.longitude != null;
     const hasImage = (post) => Boolean(post.image) && post.image !== "/maps/";
@@ -41,13 +42,20 @@
         dispatch("share", { post, elements: [details.previousElementSibling, details] });
     }
 
+    // Only one row is expanded at a time, so its comment button is the only one.
+    async function closeComments(postId) {
+        dispatch("toggleComments", { postId });
+        await tick();
+        table?.querySelector(".comment-button")?.focus({ preventScroll: true });
+    }
+
     function showOnMap(post) {
         mapPanTo.set({ id: post.id, latitude: post.latitude, longitude: post.longitude, incident: post });
         dispatch("goToMap", { postId: post.id });
     }
 </script>
 
-<div class="incidents-table" in:fade={{ duration: animateFeedEntrance ? 200 : 0 }}>
+<div bind:this={table} class="incidents-table" in:fade={{ duration: animateFeedEntrance ? 200 : 0 }}>
     <div class="table-header" aria-hidden="true">
         <span class="type-cell">{t("table.type")}</span>
         <span class="location-cell">{t("table.location")}</span>
@@ -59,6 +67,7 @@
         <button
             class="table-row"
             class:active={post.active}
+            class:sig-alert={post.active && isSigAlert(post.type)}
             class:expanded={expandedPostId === post.id}
             type="button"
             aria-expanded={expandedPostId === post.id}
@@ -122,10 +131,11 @@
 
                 {#if post.showComments}
                     <CommentOverlay
+                        inline
                         comments={post.comments}
                         newComment={post.newComment}
                         status={post.commentStatus}
-                        onClose={() => dispatch("toggleComments", { postId: post.id })}
+                        onClose={() => closeComments(post.id)}
                         onSubmit={(comment) => onSubmitComment({ postId: post.id, comment })}
                     />
                 {/if}
@@ -170,8 +180,11 @@
         cursor: pointer;
     }
 
-    .table-row:hover,
-    .table-row.expanded { background: var(--hover-bg); }
+    .table-row.sig-alert { background: color-mix(in srgb, var(--alert-bg) 12%, var(--bg-surface)); box-shadow: inset 4px 0 var(--alert-bg); }
+    .table-row.sig-alert .row-type { color: var(--accent-secondary); }
+
+    .table-row:not(.sig-alert):hover,
+    .table-row.expanded:not(.sig-alert) { background: var(--hover-bg); }
     .table-row:focus-visible { outline-offset: -3px; border-radius: var(--radius-sm); }
 
     /* Inset separators start at the text, like a native list. */

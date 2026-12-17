@@ -18,13 +18,13 @@ const CATEGORY_COLORS = {
 // so match on words rather than exact strings.
 const CATEGORY_PATTERNS = [
   ["collision", /sig ?alert|collision|accident|crash|hit ?(and|&|\/) ?run|spin ?out|fatality|wrong way/i],
-  ["fire", /fire|smoke|explosion/i],
+  ["fire", /fire(?!arm|work)|smoke|explosion|^structure/i],
   ["medical", /medical|rescue|injur|overdose|cardiac/i],
   ["closure", /closure|traffic break|traffic control/i],
   ["animal", /animal/i],
   ["roadwork", /construction|maintenance|caltrans|assist ct|signals/i],
   ["hazard", /hazard|debris|road conditions|aircraft|jumper/i],
-  ["police", /police|theft|robbery|burglary|battery|assault|vandalism|disturb|prisoner|suicide|mental|death|alarm|abandoned|suspicious|trespass/i],
+  ["police", /police|murder|homicide|firearm|weapon|shooting|pursuit|theft|robbery|burglary|battery|assault|vandalism|disturb|prisoner|suicide|mental|death|alarm|abandoned|suspicious|trespass/i],
 ];
 
 export function incidentCategory(type) {
@@ -48,6 +48,8 @@ const SMALL_WORDS = /(?!^)\b(a|and|from|in|no|of|on|or|the|to|with|w)\b/gi;
 
 /** Some agencies send ALL CAPS; match the title case the others already use. */
 export function formatIncidentType(type) {
+  // CHP writes "SIG Alert", San Diego Police "SIGALERT".
+  if (isSigAlert(type)) return type.replace(/^sig ?alert/i, "SIG Alert");
   if (!type || type !== type.toUpperCase()) return type || "";
   return type
     .toLowerCase()

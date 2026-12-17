@@ -89,6 +89,17 @@ const messages = {
       placeholder: "Write a comment...",
       submitFailed: "Failed to submit comment.",
     },
+    headlines: {
+      title: "Headlines",
+      label: "Important incidents",
+      empty: "No major incidents right now",
+      unavailable: "Headlines are unavailable right now",
+      pause: "Pause headlines",
+      play: "Play headlines",
+    },
+    sigAlert: {
+      explanation: "Lanes blocked 30+ minutes",
+    },
     severity: {
       1: "Minor",
       2: "Low",

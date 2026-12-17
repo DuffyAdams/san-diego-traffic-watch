@@ -48,7 +48,8 @@ test("feed polling pauses in hidden tabs and resumes immediately", async ({ page
   const resumed = page.waitForResponse(response => response.url().includes("/api/incidents?"));
   await setPageHidden(page, false);
   await resumed;
-  expect(requests).toBe(before + 1);
+  // One request for the open feed and one for the headlines.
+  await expect.poll(() => requests).toBe(before + 2);
 });
 
 test("a slow refresh is cancelled when the source filter changes", async ({ page }) => {

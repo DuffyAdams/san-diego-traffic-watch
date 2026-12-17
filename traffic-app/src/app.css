@@ -26,6 +26,8 @@
   --accent-success: #30db5b;
   --accent-warning: #ffb340;
   --error-color: #ff6961;
+  /* White text on this holds 5:1 in both themes. */
+  --alert-bg: #d70015;
 
   --text-main: #f5f5f7;
   --text-dark: #d1d1d6;

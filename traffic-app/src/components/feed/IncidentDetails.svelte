@@ -18,6 +18,7 @@
 
 {#if severity}
     <p class="severity-inline-badge" style="--severity-color: var(--severity-{severity})">
+        <span class="severity-score" aria-hidden="true">{severity}</span>
         {t("severity.label", { level: t(`severity.${severity}`) })}
     </p>
 {/if}
@@ -67,15 +68,32 @@
 
 <style>
     .severity-inline-badge {
+        display: flex;
+        align-items: center;
+        gap: 6px;
         width: fit-content;
         margin: 0 0 8px;
-        padding: 2px 8px;
-        border: 0;
-        border-radius: 6px;
-        background: color-mix(in srgb, var(--severity-color) 13%, transparent);
+        padding: 3px 9px 3px 3px;
+        border: 1px solid color-mix(in srgb, var(--severity-color) 45%, transparent);
+        border-radius: 10px;
+        background: var(--bg-surface);
         color: var(--severity-color);
-        font-size: 0.8125rem;
-        font-weight: 600;
+        font-size: 0.6875rem;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+    }
+
+    .severity-score {
+        display: grid;
+        place-items: center;
+        min-width: 18px;
+        height: 18px;
+        border-radius: 7px;
+        background: var(--severity-color);
+        color: var(--bg-surface);
+        font-weight: 800;
+        line-height: 1;
     }
 
     .description { display: flow-root; color: var(--text-dark); }

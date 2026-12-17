@@ -168,10 +168,10 @@ test.describe("touch", () => {
     await expect(page.locator(".swipe-indicator")).toHaveCount(0);
   });
 
-  test("dragging sideways inside the comments sheet does not switch views", async ({ page }) => {
+  test("dragging sideways inside the open comments does not switch views", async ({ page }) => {
     await gotoApp(page);
     await page.locator(".post").first().getByRole("button", { name: /^Comment/ }).click();
-    await page.locator("dialog .sheet-content").evaluate((target) => {
+    await page.locator(".comments-overlay").evaluate((target) => {
       const touch = (x) => new Touch({ identifier: 1, target, clientX: x, clientY: 300 });
       target.dispatchEvent(new TouchEvent("touchstart", { touches: [touch(300)], bubbles: true }));
       target.dispatchEvent(new TouchEvent("touchmove", { touches: [touch(100)], bubbles: true }));

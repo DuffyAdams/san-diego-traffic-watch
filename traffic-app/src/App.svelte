@@ -9,7 +9,7 @@
 
   // Import components
   import Header from "./components/ui/Header.svelte";
-  import AlertBanner from "./components/feed/AlertBanner.svelte";
+  import HeadlineTicker from "./components/feed/HeadlineTicker.svelte";
   import ActiveFilters from "./components/feed/ActiveFilters.svelte";
   import SkeletonCard from "./components/feed/SkeletonCard.svelte";
   import PostCard from "./components/feed/PostCard.svelte";
@@ -33,7 +33,8 @@
   import { getCachedEntry, setCachedEntry } from "./utils/cache.js";
   import { buildIncidentsUrl, buildStatsUrl } from "./utils/apiUrls.js";
   import { buildPostFromIncident, fuzzyMatch, reconcileIncidents } from "./utils/incidents.js";
-  import { formatIncidentType } from "./utils/incidentAppearance.js";
+  import { formatIncidentType, isSigAlert } from "./utils/incidentAppearance.js";
+  import { HEADLINE_TYPES, selectHeadlines } from "./utils/headlines.js";
   import { loadMapLibraries } from "./utils/mapRuntime.js";
   import { lazyComponent } from "./utils/lazyComponent.js";
 
@@ -235,12 +236,67 @@
 
   /** @type {Post[]} */
   let displayPosts = [];
-  $: displayPosts = searchQuery
+  $: displayPosts = leadWithSigAlerts(searchQuery
       ? posts.filter((p) => {
           const searchSpace = `${p.description} ${p.location} ${p.type || ""} ${formatIncidentType(p.type)} ${p.neighborhood || ""} ${p.id}`;
           return fuzzyMatch(searchQuery.trim(), searchSpace);
       })
-      : posts;
+      : posts);
+
+  // SIG Alerts outlast dozens of smaller incidents, so ongoing ones stay on top.
+  /** @param {Post[]} list */
+  function leadWithSigAlerts(list) {
+    const ongoing = list.filter((post) => post.active && isSigAlert(post.type));
+    return ongoing.length ? [...ongoing, ...list.filter((post) => !ongoing.includes(post))] : list;
+  }
+
+  // ── Headlines ───────────────────────────────────────────────────────────
+  // The most important incidents from every agency, whichever feed is open.
+  const HEADLINES_URL = buildIncidentsUrl({ limit: 30, types: HEADLINE_TYPES });
+  /** @type {Post[]} */
+  let headlines = [];
+  /** @type {"loading" | "ready" | "failed"} */
+  let headlineStatus = "loading";
+  /** @type {Incident[]} */
+  let headlineIncidents = [];
+
+  async function fetchHeadlines() {
+    try {
+      const res = await fetch(HEADLINES_URL);
+      if (!res.ok) throw new Error(`Failed to fetch headlines: ${res.status}`);
+      const incidents = await res.json();
+      if (!Array.isArray(incidents)) throw new Error("Invalid headlines data: expected array");
+      headlineIncidents = incidents;
+      headlines = selectHeadlines(incidents.map((incident) => buildPostFromIncident(incident)));
+      headlineStatus = "ready";
+      syncSigAlerts();
+    } catch (err) {
+      // Headlines already on screen stay; the next refresh tries again.
+      if (headlines.length === 0) headlineStatus = "failed";
+      console.warn("Headlines could not be loaded", err);
+    }
+  }
+
+  // An ongoing SIG Alert can be older than the first page of the feed: add it, and
+  // notice when it ends. Everything else about a post on screen (likes, comments)
+  // belongs to the feed refresh, which knows about writes in flight.
+  function syncSigAlerts() {
+    if (feedStatus !== "ready" || hasFilters) return;
+    const sigAlerts = headlineIncidents.filter((incident) =>
+      incident.source === activeSource && isSigAlert(incident.type));
+    const ended = new Set(sigAlerts.filter((incident) => !incident.active).map((incident) => incident.incident_no));
+    if (posts.some((post) => post.active && ended.has(post.id))) {
+      posts = posts.map((post) => post.active && ended.has(post.id) ? { ...post, active: false } : post);
+    }
+
+    const shown = new Set(posts.map((post) => post.id));
+    const result = reconcileIncidents(posts, sigAlerts.filter((incident) =>
+      incident.active && !shown.has(incident.incident_no)));
+    posts = result.posts;
+    for (const post of result.additions) {
+      seenCompositeKeys.add(`${post.id}-${post.timestamp}-${post.location}`);
+    }
+  }
 
   /** @type {number[]} */
   let hourlyData = [];
@@ -561,7 +617,10 @@
       }
 
       processIncidents(incidents, !append);
-      if (!append) feedStatus = "ready";
+      if (!append) {
+        feedStatus = "ready";
+        syncSigAlerts();
+      }
       pageStatus = incidents.length < postsPerPage ? "end" : "idle";
     } catch (err) {
       if (signal.aborted || requestId !== currentRequestId) return;
@@ -942,11 +1001,11 @@
    * @param {TouchEvent} e
    */
   function handleTouchStart(e) {
-    // A second finger means pinch or scroll, not a view swipe. Sheets, the tab
-    // bar, the stats panel and text fields own their horizontal drags.
+    // A second finger means pinch or scroll, not a view swipe. Sheets, the tab bar,
+    // stats, headlines, comments and text fields own their horizontal drags.
     if (
       activeSource === "map" || e.touches.length !== 1 ||
-      (e.target instanceof Element && e.target.closest("dialog, nav, input, .stats-panel-shell"))
+      (e.target instanceof Element && e.target.closest("dialog, nav, input, .stats-panel-shell, .comments-overlay, .ticker"))
     ) {
       cancelSwipe();
       return;
@@ -1126,6 +1185,7 @@
 
     const refresh = () => {
       if (connectivity === "offline" || activeSource === "map") return;
+      fetchHeadlines();
       if (isFeedBusy(feedStatus) || pageStatus === "loading") return;
       // A failed feed recovers on its own once the API is reachable again; the
       // error panel already explains the failure, so retries stay quiet.
@@ -1302,6 +1362,8 @@
         </div>
       </div>
 
+      <HeadlineTicker {headlines} status={headlineStatus} onSelect={showPostOnMap} />
+
       {#if import.meta.env.VITE_MOCK_DATA}
         <p class="mock-data-notice">Demo mode: sample incidents, not live reports</p>
       {/if}
@@ -1326,9 +1388,6 @@
         onRemoveLocation={filterByLocation}
         onClear={clearFilters}
       />
-      {#if feedStatus === "ready" && !searchQuery}
-        <AlertBanner {posts} onSelect={showPostOnMap} />
-      {/if}
     {/if}
 
     {#if activeSource === "map" && !$mapTab.component}

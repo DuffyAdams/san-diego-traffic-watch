@@ -45,7 +45,6 @@
     .incident-actions {
         display: flex;
         flex-wrap: wrap;
-        border-top: 1px solid var(--border-color);
     }
 
     button {
@@ -63,15 +62,24 @@
         font-size: 0.875rem;
         font-variant-numeric: tabular-nums;
         cursor: pointer;
-        transition: color 0.15s, background 0.15s;
     }
 
-    button:hover { background: var(--hover-bg); color: var(--text-main); }
+    button :global(svg) { transition: color 0.15s; }
+
+    /* Touch browsers keep :hover after a tap; only a real pointer gets a hover state. */
+    @media (hover: hover) and (pointer: fine) {
+        button:hover { color: var(--text-main); }
+    }
+
     button:focus-visible { outline-offset: -3px; border-radius: var(--radius-sm); }
 
-    .liked, .liked:hover { color: var(--accent-secondary); }
+    /* A like changes the heart and nothing around it. */
+    .liked :global(svg) { color: var(--accent-secondary); animation: heart-pop 0.3s var(--ease-out); }
+    .like-error :global(svg) { color: var(--accent-secondary); animation: error-shake 0.35s; }
 
-    .like-error { color: var(--accent-secondary); animation: error-shake 0.35s; }
+    @keyframes heart-pop {
+        40% { transform: scale(1.25); }
+    }
 
     @keyframes error-shake {
         25% { transform: translateX(-4px); }

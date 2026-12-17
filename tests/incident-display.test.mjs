@@ -32,6 +32,9 @@ test("incident types read consistently and resolve a category in any case", () =
   assert.equal(formatIncidentType("SIG Alert"), "SIG Alert");
   assert.equal(incidentCategory("Traffic Accident (L1)"), "collision");
   assert.equal(incidentCategory("VEGETATION FIRE"), "fire");
+  assert.equal(incidentCategory("Structure Residential"), "fire");
+  assert.equal(incidentCategory("DISCHARGING FIREARMS"), "police");
+  assert.equal(incidentCategory("MURDER"), "police");
   assert.equal(incidentCategory(undefined), "other");
 });
 
@@ -43,4 +46,20 @@ test("the area is dropped when it repeats the location", () => {
 
 test("shortened descriptions end in an ellipsis", () => {
   assert.match(truncateDescription("Road blocked. ".repeat(30)), /\S…$/);
+});
+
+test("headlines fit the API's filter limit and drop radio codes", async () => {
+  const { HEADLINE_TYPES, selectHeadlines, withoutRadioCode } = await import("../traffic-app/src/utils/headlines.js");
+  // The server reads only the first 25 type filters, each up to 80 characters.
+  assert.ok(HEADLINE_TYPES.length <= 25);
+  assert.ok(HEADLINE_TYPES.every((type) => type.length <= 80));
+  assert.equal(withoutRadioCode("116 - DISCHARGE OF A FIREARM"), "DISCHARGE OF A FIREARM");
+  assert.equal(withoutRadioCode("Structure Fire - Comm / Apt"), "Structure Fire - Comm / Apt");
+  assert.equal(formatIncidentType("SIGALERT"), "SIG Alert");
+
+  const now = Date.now();
+  const post = (type, hours, active) => ({ type, active, timestamp: new Date(now - hours * 3600000).toISOString() });
+  const picked = selectHeadlines([post("MURDER", 1, false), post("Fatality", 2, true), post("SIG Alert", 5, true),
+    post("SIG Alert", 13, false), post("MEDICAL", 1, true)], now);
+  assert.deepEqual(picked.map((item) => item.type), ["SIG Alert", "Fatality", "MURDER"]);
 });

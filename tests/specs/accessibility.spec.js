@@ -54,9 +54,9 @@ test("supports keyboard access to search, diagnostics, and comments", async ({ p
   const comment = page.locator(".post").first().getByRole("button", { name: /^Comment/ });
   await comment.focus();
   await comment.press("Enter");
-  await expect(page.getByRole("dialog", { name: /^Comments/ })).toBeVisible();
+  await expect(page.getByRole("region", { name: /^Comments/ })).toBeFocused();
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByRole("region", { name: /^Comments/ })).toHaveCount(0);
   await expect(comment).toBeFocused();
 });
 
