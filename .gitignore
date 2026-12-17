@@ -25,6 +25,8 @@ traffic_data.db-wal
 traffic_data.db-shm
 backups/
 tests/*.db
+# The bundled road map is source data, not a runtime database.
+!backend/data/streets.db
 
 # Large binary / map tile files
 

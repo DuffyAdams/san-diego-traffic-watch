@@ -12,8 +12,15 @@ import time
 from datetime import datetime, timezone
 from typing import Dict, Optional
 
-from geopy.geocoders import Nominatim, ArcGIS
+from geopy.geocoders import Nominatim
 from .sqlite_utils import sqlite_connection
+from .street_index import StreetIndex
+
+# Official county road map; answers nearly every lookup without a network call.
+_street_index = StreetIndex()
+
+# Seconds before an address nothing could place is tried again.
+FAILED_LOOKUP_RETRY_SECONDS = 3600
 
 # Thread lock for cache operations
 _cache_lock = threading.Lock()
@@ -105,6 +112,7 @@ class GeocodingCache:
     
     def __init__(self, db_path: str):
         self.db_path = db_path
+        self._retry_at = {}
         self._init_table()
     
     def _init_table(self):
@@ -137,6 +145,16 @@ class GeocodingCache:
             """)
             conn.commit()
     
+    def recently_failed(self, query: str) -> bool:
+        with _cache_lock:
+            return self._retry_at.get(query.lower(), 0) > time.monotonic()
+
+    def mark_failed(self, query: str):
+        now = time.monotonic()
+        with _cache_lock:
+            self._retry_at = {key: at for key, at in self._retry_at.items() if at > now}
+            self._retry_at[query.lower()] = now + FAILED_LOOKUP_RETRY_SECONDS
+
     def get(self, query: str) -> Optional[Dict]:
         """
         Look up a cached geocoding result.
@@ -277,6 +295,15 @@ def _build_query_variations(location_query: str) -> list:
     return unique[:6]  # Limit to max 6 attempts
 
 
+def _locate_on_street_map(location_query: str) -> Optional[Dict]:
+    """Place "3900 35TH ST, San Diego, CA" using the local road map."""
+    place, _, community = re.sub(r",\s*CA$", "", location_query.strip()).rpartition(", ")
+    spot = _street_index.locate(place or community, community if place else None)
+    if spot is None or not is_in_san_diego(spot[0], spot[1]):
+        return None
+    return {"Latitude": spot[0], "Longitude": spot[1], "precision": spot[2]}
+
+
 def geocode_location(
     location_query: str,
     cache: Optional[GeocodingCache] = None,
@@ -300,6 +327,11 @@ def geocode_location(
     if not location_query:
         return None
     
+    # Ahead of the cache, which still holds older and less exact answers.
+    mapped = _locate_on_street_map(location_query)
+    if mapped:
+        return mapped
+
     # Normalize the query first
     normalized = normalize_street(location_query)
     
@@ -312,7 +344,9 @@ def geocode_location(
                 f"({cached['Latitude']}, {cached['Longitude']})"
             )
             return cached
-    
+        if cache.recently_failed(normalized):
+            return None
+
     # Build query variations
     variations = _build_query_variations(location_query)
     
@@ -369,54 +403,9 @@ def geocode_location(
         except Exception as e:
             debug_print(f"GEOCODE (Nominatim): Error for '{query}': {e}")
     
-    debug_print(f"GEOCODE: Nominatim failed for '{location_query}', falling back to ArcGIS")
-    
-    try:
-        arcgis_geolocator = ArcGIS()
-        for query, precision in variations:
-            try:
-                debug_print(f"GEOCODE (ArcGIS): Trying '{query}'")
-                location = arcgis_geolocator.geocode(query)
-                
-                if location:
-                    lat, lon = location.latitude, location.longitude
-                    
-                    if not is_in_san_diego(lat, lon):
-                        debug_print(
-                            f"GEOCODE (ArcGIS): Rejected '{query}' - outside "
-                            f"San Diego bounds ({lat}, {lon})"
-                        )
-                        continue
-                    
-                    addr = location.address or ""
-                    if "California" not in addr and "San Diego" not in addr and "CA" not in addr:
-                        debug_print(
-                            f"GEOCODE (ArcGIS): Rejected '{query}' - address "
-                            f"doesn't mention CA/SD: {addr[:80]}"
-                        )
-                        continue
-                        
-                    debug_print(
-                        f"GEOCODE (ArcGIS): Success '{query}' -> ({lat}, {lon}) "
-                        f"[precision={precision}]"
-                    )
-                    
-                    result = {
-                        "Latitude": lat,
-                        "Longitude": lon,
-                        "precision": precision
-                    }
-                    
-                    if cache:
-                        cache.set(normalized, lat, lon, precision)
-                        
-                    return result
-            except Exception as e:
-                debug_print(f"GEOCODE (ArcGIS): Error for '{query}': {e}")
-    except Exception as e:
-        debug_print(f"GEOCODE (ArcGIS): Init error: {e}")
-        
-    debug_print(f"GEOCODE: All attempts (Nominatim + ArcGIS) failed for '{location_query}'")
+    debug_print(f"GEOCODE: No match for '{location_query}'")
+    if cache:
+        cache.mark_failed(normalized)
     return None
 
 
